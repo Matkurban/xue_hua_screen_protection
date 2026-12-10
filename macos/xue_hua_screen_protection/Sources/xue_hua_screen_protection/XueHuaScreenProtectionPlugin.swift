@@ -1,97 +1,72 @@
 import Cocoa
-import CoreGraphics
 import FlutterMacOS
 
 /// macOS implementation of `xue_hua_screen_protection` powered by Pigeon.
-///
-/// Capabilities:
-/// - Hardware screenshot, recording, and window-sharing prevention via `NSWindow.sharingType = .none`.
-/// - Screenshot detection via `NSMetadataQuery` (`kMDItemIsScreenCapture = 1`) plus pasteboard image change polling.
-/// - Screen recording / window capture detection via `CGWindowListCopyWindowInfo` and known capture helper apps.
-/// - Inactive window / app-switcher privacy mask using `NSVisualEffectView` blur or solid color overlay.
 public class XueHuaScreenProtectionPlugin: NSObject, FlutterPlugin, ScreenProtectionHostApi {
-    private weak var registrar: FlutterPluginRegistrar?
     private var flutterApi: ScreenProtectionFlutterApi?
+    private let windowProtector: WindowSharingProtector
+    private lazy var overlayController: PrivacyOverlayController = PrivacyOverlayController(
+        windowProvider: { [weak self] in self?.windowProtector.primaryWindow() },
+        viewFactory: PrivacyOverlayViewFactory(),
+        emitEvent: { [weak self] type, metadata in
+            self?.emitEvent(type: type, metadata: metadata)
+        }
+    )
+    private lazy var screenshotMonitor: ScreenshotMonitor = ScreenshotMonitor { [weak self] type, metadata in
+        self?.emitEvent(type: type, metadata: metadata)
+    }
+    private lazy var recordingMonitor: RecordingMonitor = RecordingMonitor { [weak self] type, metadata in
+        self?.emitEvent(type: type, metadata: metadata)
+    }
+    private lazy var windowActivityMonitor: WindowActivityMonitor = WindowActivityMonitor(
+        windowProtector: windowProtector,
+        overlayController: overlayController
+    )
 
-    private var secureScreenEnabledState: Bool = false
-    private var isMaskCurrentlyVisible: Bool = false
-    private var screenBeingRecordedState: Bool = false
-
-    // Mask configuration
-    private var maskEnabled: Bool = false
-    private var maskStyle: ScreenProtectionMaskStyleMessage = .blur
-    private var maskBlurSigma: Double = 20.0
-    private var maskBackgroundColor: NSColor = .init(srgbRed: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0, alpha: 0.92)
-    private var maskTextColor: NSColor = .white
-    private var maskTitle: String = "Privacy Protected"
-    private var maskSubtitle: String = "Screen content is hidden to protect sensitive information."
-    private var maskShowLockIcon: Bool = true
-    private var protectOnWindowBlur: Bool = true
-
-    private var privacyOverlayView: NSView?
-    private var metadataQuery: NSMetadataQuery?
-    private var knownCaptureFiles: Set<String> = []
-    private var initialQueryCompleted: Bool = false
-    private var recordingPollTimer: Timer?
-    private var pasteboardPollTimer: Timer?
-    private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
+    public override init() {
+        self.windowProtector = WindowSharingProtector()
+        super.init()
+    }
 
     public static func register(with registrar: FlutterPluginRegistrar) {
         let instance = XueHuaScreenProtectionPlugin()
-        instance.registrar = registrar
+        instance.windowProtector.attach(registrar: registrar)
         instance.flutterApi = ScreenProtectionFlutterApi(binaryMessenger: registrar.messenger)
         ScreenProtectionHostApiSetup.setUp(binaryMessenger: registrar.messenger, api: instance)
-        instance.setupNotificationsAndMonitors()
+        instance.windowActivityMonitor.start()
+        instance.screenshotMonitor.start()
+        instance.recordingMonitor.start()
+    }
+
+    public func detachFromEngine(for registrar: FlutterPluginRegistrar) {
+        ScreenProtectionHostApiSetup.setUp(binaryMessenger: registrar.messenger, api: nil)
+        flutterApi = nil
+        screenshotMonitor.stop()
+        recordingMonitor.stop()
+        windowActivityMonitor.stop()
+        overlayController.cleanup()
+        windowProtector.detach()
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
-        metadataQuery?.stop()
-        recordingPollTimer?.invalidate()
-        pasteboardPollTimer?.invalidate()
+        screenshotMonitor.stop()
+        recordingMonitor.stop()
+        windowActivityMonitor.stop()
     }
 
     // MARK: - ScreenProtectionHostApi (Pigeon)
 
     func setSecureScreen(enabled: Bool) throws -> Bool {
-        secureScreenEnabledState = enabled
-        if Thread.isMainThread {
-            applyWindowSharingType(enabled: secureScreenEnabledState)
-        } else {
-            DispatchQueue.main.async {
-                self.applyWindowSharingType(enabled: self.secureScreenEnabledState)
-            }
-        }
+        windowProtector.setSecureScreen(enabled: enabled)
         return true
     }
 
     func isSecureScreenEnabled() throws -> Bool {
-        return secureScreenEnabledState
+        return windowProtector.isSecureScreenEnabled
     }
 
     func configureAppSwitcherProtection(config: ScreenProtectionMaskConfigMessage) throws -> Bool {
-        maskEnabled = config.enabled
-        maskStyle = config.style
-        maskBlurSigma = config.blurSigma
-        maskBackgroundColor = Self.colorFromARGB(config.backgroundColor)
-        maskTextColor = Self.colorFromARGB(config.textColor)
-        maskTitle = config.title.isEmpty ? "Privacy Protected" : config.title
-        maskSubtitle = config.subtitle
-        maskShowLockIcon = config.showLockIcon
-        protectOnWindowBlur = config.protectOnWindowBlur
-
-        let updateBlock = {
-            if !self.maskEnabled || self.maskStyle == .none {
-                self.setPrivacyOverlayVisible(false, reason: "config_disabled")
-            } else if self.isMaskCurrentlyVisible {
-                self.rebuildPrivacyOverlayIfNeeded()
-            }
-        }
-        if Thread.isMainThread {
-            updateBlock()
-        } else {
-            DispatchQueue.main.async(execute: updateBlock)
-        }
+        overlayController.updateConfig(MaskOverlayConfig.from(message: config))
         return true
     }
 
@@ -100,17 +75,16 @@ public class XueHuaScreenProtectionPlugin: NSObject, FlutterPlugin, ScreenProtec
     }
 
     func isScreenBeingRecorded() throws -> Bool {
-        checkRecordingState(emitIfChanged: false)
-        return screenBeingRecordedState
+        return recordingMonitor.queryRecordingState()
     }
 
     func getProtectionStatus() throws -> ScreenProtectionStatusMessage {
-        checkRecordingState(emitIfChanged: false)
+        let recording = recordingMonitor.queryRecordingState()
         return ScreenProtectionStatusMessage(
-            isSecureScreenEnabled: secureScreenEnabledState,
-            isAppSwitcherMaskEnabled: maskEnabled && maskStyle != .none,
-            isScreenBeingRecorded: screenBeingRecordedState,
-            isMaskCurrentlyVisible: isMaskCurrentlyVisible,
+            isSecureScreenEnabled: windowProtector.isSecureScreenEnabled,
+            isAppSwitcherMaskEnabled: overlayController.config.isActive,
+            isScreenBeingRecorded: recording,
+            isMaskCurrentlyVisible: overlayController.isVisible,
             platform: "macos"
         )
     }
@@ -133,385 +107,27 @@ public class XueHuaScreenProtectionPlugin: NSObject, FlutterPlugin, ScreenProtec
     }
 
     func showPrivacyMask() throws -> Bool {
-        if Thread.isMainThread {
-            setPrivacyOverlayVisible(true, reason: "manual")
-        } else {
-            DispatchQueue.main.async {
-                self.setPrivacyOverlayVisible(true, reason: "manual")
-            }
-        }
+        overlayController.setVisible(true, reason: "manual")
         return true
     }
 
     func hidePrivacyMask() throws -> Bool {
-        if Thread.isMainThread {
-            setPrivacyOverlayVisible(false, reason: "manual")
-        } else {
-            DispatchQueue.main.async {
-                self.setPrivacyOverlayVisible(false, reason: "manual")
-            }
-        }
+        overlayController.setVisible(false, reason: "manual")
         return true
     }
 
-    // MARK: - Window Sharing Protection
-
-    private func targetWindows() -> [NSWindow] {
-        var windows = NSApplication.shared.windows
-        if let viewWindow = registrar?.view?.window, !windows.contains(viewWindow) {
-            windows.append(viewWindow)
-        }
-        return windows
-    }
-
-    private func primaryWindow() -> NSWindow? {
-        if let viewWindow = registrar?.view?.window {
-            return viewWindow
-        }
-        return NSApplication.shared.mainWindow ?? NSApplication.shared.windows.first
-    }
-
-    private func applyWindowSharingType(enabled: Bool) {
-        secureScreenEnabledState = enabled
-        let sharingType: NSWindow.SharingType = enabled ? .none : .readOnly
-        for window in targetWindows() {
-            window.sharingType = sharingType
-        }
-    }
-
-    // MARK: - Notifications & Capture Monitoring
-
-    private func setupNotificationsAndMonitors() {
-        let center = NotificationCenter.default
-        center.addObserver(
-            self,
-            selector: #selector(handleAppWillResignActive),
-            name: NSApplication.willResignActiveNotification,
-            object: nil
-        )
-        center.addObserver(
-            self,
-            selector: #selector(handleAppDidBecomeActive),
-            name: NSApplication.didBecomeActiveNotification,
-            object: nil
-        )
-        center.addObserver(
-            self,
-            selector: #selector(handleWindowDidResignKey(_:)),
-            name: NSWindow.didResignKeyNotification,
-            object: nil
-        )
-        center.addObserver(
-            self,
-            selector: #selector(handleWindowDidBecomeKey(_:)),
-            name: NSWindow.didBecomeKeyNotification,
-            object: nil
-        )
-
-        startScreenshotMetadataQuery()
-        recordingPollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            self?.checkRecordingState(emitIfChanged: true)
-        }
-        lastPasteboardChangeCount = NSPasteboard.general.changeCount
-        pasteboardPollTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
-            self?.checkPasteboardForScreenshot()
-        }
-    }
-
-    private func startScreenshotMetadataQuery() {
-        let query = NSMetadataQuery()
-        query.predicate = NSPredicate(format: "kMDItemIsScreenCapture == 1")
-        query.searchScopes = [NSMetadataQueryUserHomeScope]
-
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleMetadataQueryDidFinishGathering(_:)),
-            name: .NSMetadataQueryDidFinishGathering,
-            object: query
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleMetadataQueryDidUpdate(_:)),
-            name: .NSMetadataQueryDidUpdate,
-            object: query
-        )
-
-        metadataQuery = query
-        DispatchQueue.main.async {
-            query.start()
-        }
-    }
-
-    @objc private func handleMetadataQueryDidFinishGathering(_ notification: Notification) {
-        guard let query = notification.object as? NSMetadataQuery else { return }
-        query.disableUpdates()
-        for item in query.results as? [NSMetadataItem] ?? [] {
-            if let path = item.value(forAttribute: NSMetadataItemPathKey) as? String {
-                knownCaptureFiles.insert(path)
-            }
-        }
-        initialQueryCompleted = true
-        query.enableUpdates()
-    }
-
-    @objc private func handleMetadataQueryDidUpdate(_ notification: Notification) {
-        guard initialQueryCompleted,
-              let userInfo = notification.userInfo
-        else { return }
-
-        let addedItems = (userInfo[NSMetadataQueryUpdateAddedItemsKey] as? [NSMetadataItem]) ?? []
-        for item in addedItems {
-            let path = (item.value(forAttribute: NSMetadataItemPathKey) as? String) ?? UUID().uuidString
-            if !knownCaptureFiles.contains(path) {
-                knownCaptureFiles.insert(path)
-                emitEvent(
-                    type: .screenshotTaken,
-                    metadata: ["source": "NSMetadataQuery_kMDItemIsScreenCapture"]
-                )
-                break
-            }
-        }
-    }
-
-    private func checkRecordingState(emitIfChanged: Bool) {
-        let recordingDetected = detectScreenRecording()
-        if emitIfChanged, recordingDetected != screenBeingRecordedState {
-            screenBeingRecordedState = recordingDetected
-            emitEvent(
-                type: recordingDetected ? .recordingStarted : .recordingStopped,
-                metadata: ["source": "CGWindowList_and_capture_helpers"]
-            )
-        } else {
-            screenBeingRecordedState = recordingDetected
-        }
-    }
-
-    /// Heuristic capture detection: known helper apps + on-screen window owners/titles.
-    private func detectScreenRecording() -> Bool {
-        let captureBundleIds: Set<String> = [
-            "com.apple.screencaptureui",
-            "com.apple.screenshot.system",
-            "com.apple.ReplayKit.RPBroadcastActivityRemoteViewExtension",
-            "com.apple.controlcenter.ScreenRecordingIndicator",
-        ]
-        for app in NSWorkspace.shared.runningApplications {
-            let bundleId = (app.bundleIdentifier ?? "").lowercased()
-            if captureBundleIds.contains(bundleId) {
-                return true
-            }
-            // QuickTime Player may be idle; only treat as capture when a capture window exists below.
-            if bundleId == "com.apple.quicktimeplayerx" || bundleId == "com.apple.quicktimeplayer" {
-                // Fall through to window list for confirmation.
-            }
-        }
-
-        let options = CGWindowListOption(arrayLiteral: .optionOnScreenOnly, .excludeDesktopElements)
-        guard let infoList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
-            return false
-        }
-        for info in infoList {
-            let owner = ((info[kCGWindowOwnerName as String] as? String) ?? "").lowercased()
-            let windowName = ((info[kCGWindowName as String] as? String) ?? "").lowercased()
-            if owner.contains("screencapture")
-                || owner.contains("screenshot")
-                || owner == "replaykituiagent"
-                || windowName.contains("screen recording")
-                || windowName.contains("screen capture")
-                || (owner.contains("quicktime") && (windowName.contains("record") || windowName.contains("movie recording")))
-            {
-                return true
-            }
-        }
-        return false
-    }
-
-    /// Detect clipboard screenshots (⌃⌘⇧3 / ⌃⌘⇧4) which never land on disk for NSMetadataQuery.
-    /// Only screenshot-specific pasteboard UTIs are accepted to avoid false positives from normal image copies.
-    private func checkPasteboardForScreenshot() {
-        let pasteboard = NSPasteboard.general
-        let changeCount = pasteboard.changeCount
-        guard changeCount != lastPasteboardChangeCount else { return }
-        lastPasteboardChangeCount = changeCount
-
-        let screenshotHints: Set<NSPasteboard.PasteboardType> = [
-            NSPasteboard.PasteboardType("com.apple.screen-capture.internal"),
-            NSPasteboard.PasteboardType("com.apple.screenshot"),
-        ]
-        guard let items = pasteboard.pasteboardItems else { return }
-        for item in items {
-            if item.types.contains(where: { screenshotHints.contains($0) }) {
-                emitEvent(
-                    type: .screenshotTaken,
-                    metadata: ["source": "NSPasteboard_screen_capture"]
-                )
-                return
-            }
-        }
-    }
-
-    @objc private func handleAppWillResignActive() {
-        guard maskEnabled, maskStyle != .none else { return }
-        setPrivacyOverlayVisible(true, reason: "app_will_resign_active")
-    }
-
-    @objc private func handleAppDidBecomeActive() {
-        setPrivacyOverlayVisible(false, reason: "app_did_become_active")
-        if secureScreenEnabledState {
-            applyWindowSharingType(enabled: true)
-        }
-    }
-
-    @objc private func handleWindowDidResignKey(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow,
-              window === primaryWindow()
-        else { return }
-        if maskEnabled, maskStyle != .none, protectOnWindowBlur {
-            setPrivacyOverlayVisible(true, reason: "window_resigned_key")
-        }
-    }
-
-    @objc private func handleWindowDidBecomeKey(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow,
-              window === primaryWindow()
-        else { return }
-        setPrivacyOverlayVisible(false, reason: "window_became_key")
-        if secureScreenEnabledState {
-            applyWindowSharingType(enabled: true)
-        }
-    }
-
-    // MARK: - Privacy Overlay Management
-
-    private func setPrivacyOverlayVisible(_ visible: Bool, reason: String) {
-        guard let window = primaryWindow(),
-              let contentView = window.contentView
-        else { return }
-
-        if visible {
-            if privacyOverlayView == nil {
-                let overlay = buildPrivacyOverlay(frame: contentView.bounds)
-                overlay.isHidden = false
-                contentView.addSubview(overlay, positioned: .above, relativeTo: nil)
-                privacyOverlayView = overlay
-            } else if let overlay = privacyOverlayView {
-                overlay.frame = contentView.bounds
-                overlay.isHidden = false
-                contentView.addSubview(overlay, positioned: .above, relativeTo: nil)
-            }
-            privacyOverlayView?.frame = contentView.bounds
-            if !isMaskCurrentlyVisible {
-                isMaskCurrentlyVisible = true
-                emitEvent(type: .maskShown, metadata: ["reason": reason])
-            }
-        } else {
-            // Hide without destroying so Driver / focus churn can re-show quickly
-            // without tearing down the native view tree mid-frame.
-            privacyOverlayView?.isHidden = true
-            if isMaskCurrentlyVisible {
-                isMaskCurrentlyVisible = false
-                emitEvent(type: .maskHidden, metadata: ["reason": reason])
-            }
-        }
-    }
-
-    private func rebuildPrivacyOverlayIfNeeded() {
-        guard isMaskCurrentlyVisible else { return }
-        privacyOverlayView?.removeFromSuperview()
-        privacyOverlayView = nil
-        isMaskCurrentlyVisible = false
-        setPrivacyOverlayVisible(true, reason: "config_updated")
-    }
-
-    private func buildPrivacyOverlay(frame: NSRect) -> NSView {
-        let container = NSView(frame: frame)
-        container.autoresizingMask = [.width, .height]
-        container.wantsLayer = true
-
-        if maskStyle == .blur {
-            let visualEffect = NSVisualEffectView(frame: container.bounds)
-            visualEffect.autoresizingMask = [.width, .height]
-            visualEffect.blendingMode = .withinWindow
-            visualEffect.material = .hudWindow
-            visualEffect.state = .active
-            container.addSubview(visualEffect)
-
-            let tintView = NSView(frame: container.bounds)
-            tintView.autoresizingMask = [.width, .height]
-            tintView.wantsLayer = true
-            tintView.layer?.backgroundColor = maskBackgroundColor.withAlphaComponent(0.68).cgColor
-            container.addSubview(tintView)
-        } else {
-            container.layer?.backgroundColor = maskBackgroundColor.cgColor
-        }
-
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .centerX
-        stack.spacing = 12
-        stack.translatesAutoresizingMaskIntoConstraints = false
-
-        if maskShowLockIcon {
-            if let symbolImage = NSImage(
-                systemSymbolName: "lock.shield.fill",
-                accessibilityDescription: "Privacy Protected"
-            ) {
-                let config = NSImage.SymbolConfiguration(pointSize: 40, weight: .semibold)
-                let configuredImage = symbolImage.withSymbolConfiguration(config) ?? symbolImage
-                let imageView = NSImageView(image: configuredImage)
-                imageView.contentTintColor = maskTextColor
-                stack.addArrangedSubview(imageView)
-            }
-        }
-
-        if !maskTitle.isEmpty {
-            let titleField = NSTextField(labelWithString: maskTitle)
-            titleField.font = NSFont.systemFont(ofSize: 20, weight: .bold)
-            titleField.textColor = maskTextColor
-            titleField.alignment = .center
-            titleField.maximumNumberOfLines = 2
-            stack.addArrangedSubview(titleField)
-        }
-
-        if !maskSubtitle.isEmpty {
-            let subField = NSTextField(wrappingLabelWithString: maskSubtitle)
-            subField.font = NSFont.systemFont(ofSize: 14, weight: .regular)
-            subField.textColor = maskTextColor.withAlphaComponent(0.82)
-            subField.alignment = .center
-            subField.preferredMaxLayoutWidth = 420
-            stack.addArrangedSubview(subField)
-        }
-
-        container.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 32),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -32),
-        ])
-
-        return container
-    }
-
-    // MARK: - Helpers & Event Emission
-
-    private static func colorFromARGB(_ argb: Int64) -> NSColor {
-        let a = CGFloat((argb >> 24) & 0xFF) / 255.0
-        let r = CGFloat((argb >> 16) & 0xFF) / 255.0
-        let g = CGFloat((argb >> 8) & 0xFF) / 255.0
-        let b = CGFloat(argb & 0xFF) / 255.0
-        return NSColor(srgbRed: r, green: g, blue: b, alpha: a)
-    }
+    // MARK: - Event Emission
 
     private func emitEvent(type: ScreenProtectionEventTypeMessage, metadata: [String: Any?] = [:]) {
         let message = ScreenProtectionEventMessage(
             type: type,
             timestamp: Int64(Date().timeIntervalSince1970 * 1000),
             platform: "macos",
-            isCaptured: screenBeingRecordedState,
+            isCaptured: recordingMonitor.isRecording,
             metadata: metadata
         )
-        DispatchQueue.main.async {
-            self.flutterApi?.onProtectionEvent(event: message) { _ in }
+        DispatchQueue.main.async { [weak self] in
+            self?.flutterApi?.onProtectionEvent(event: message) { _ in }
         }
     }
 }

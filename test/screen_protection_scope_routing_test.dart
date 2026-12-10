@@ -5,8 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xue_hua_screen_protection/xue_hua_screen_protection.dart';
 
-class RecordingFakeScreenProtectionBackend
-    implements ScreenProtectionBackend {
+class RecordingFakeScreenProtectionBackend implements ScreenProtectionBackend {
   bool secureEnabled = false;
   bool recordingActive = false;
   bool maskVisible = false;

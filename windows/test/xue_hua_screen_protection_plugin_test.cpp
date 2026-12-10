@@ -27,6 +27,7 @@ TEST(XueHuaScreenProtectionPlugin, SetAndQuerySecureScreenViaPigeonHostApi) {
   ASSERT_FALSE(caps.has_error());
   EXPECT_EQ(caps.value().platform(), "windows");
   EXPECT_TRUE(caps.value().supports_hardware_anti_screenshot());
+  EXPECT_FALSE(caps.value().supports_native_blur_effect());
 }
 
 }  // namespace test

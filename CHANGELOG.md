@@ -1,3 +1,29 @@
+## 1.2.0
+
+* **Dart & Web**:
+  * Debounce `PrintScreen` key events (800ms window) in `XueHuaScreenProtectionWeb` to prevent duplicate `ScreenProtectionEventType.screenshotTaken` emissions on browsers firing both `keydown` and `keyup`.
+  * Guard background async synchronization paths in `ScreenProtectionScope` (`_refreshRecordingState`) and `ScreenProtectionCoordinator` (`_reconcileSafely`) against `MissingPluginException` / `PlatformException` without altering imperative API error semantics.
+* **Android**:
+  * Invalidate and rebuild cached privacy mask views when `configureAppSwitcherProtection` updates configuration while hidden, and clean up overlay views and `RenderEffect` on `detachActivity`.
+  * Disable fallback `MediaStore` screenshot observation on Android 14+ (API 34+) when `Activity.ScreenCaptureCallback` is registered; filter `MediaStore` URIs on API < 34 by `DISPLAY_NAME` / `RELATIVE_PATH` / `DATA` to prevent false positives from ordinary image saves.
+  * Split Android 15+ `WindowManager.addScreenRecordingCallback` and `DisplayManager` virtual-display recording flags so display callbacks no longer overwrite active API 35 recording state.
+  * Refactor Android native sources into a strict one-type-per-file layered architecture (`config/`, `overlay/`, `monitor/`) and migrate `XueHuaScreenProtectionPluginTest.kt` to Pigeon `ScreenProtectionHostApi`.
+* **iOS**:
+  * Rebuild or invalidate hidden `privacyOverlayView` on mask config updates, enforce `protectOnWindowBlur` on `willResignActiveNotification`, add `didEnterBackgroundNotification` masking, and release observers, overlays, and weak window references on `detachFromEngine`.
+  * Refactor iOS Swift sources into a strict one-type-per-file layered architecture (`Config/`, `Security/`, `Overlay/`, `Monitor/`) and migrate `example/ios/RunnerTests/RunnerTests.swift` to Pigeon `ScreenProtectionHostApi`.
+* **macOS**:
+  * Invalidate hidden privacy overlays on config updates, implement `detachFromEngine(for:)` cleanup for timers, observers, `NSMetadataQuery`, and overlays, prevent premature `kMDItemIsScreenCapture` / clipboard false positives, and honor `protectOnWindowBlur`.
+  * Refactor macOS Swift sources into a strict one-type-per-file layered architecture (`Config/`, `Security/`, `Overlay/`, `Monitor/`) and migrate `example/macos/RunnerTests/RunnerTests.swift` to Pigeon `ScreenProtectionHostApi`.
+* **Windows**:
+  * Apply pending `DisplayAffinityController` state on `WM_ACTIVATE` / first valid `HWND`, fix `std::max` `LONG` type alignment in `PrivacyOverlayWindow`, add `PRIVATE` include directories in `windows/CMakeLists.txt`, and migrate `windows/test/xue_hua_screen_protection_plugin_test.cpp` to Pigeon `ScreenProtectionHostApi`.
+  * Refactor Windows C++ sources into a strict one-type-per-file layered architecture (`config/`, `security/`, `overlay/`).
+* **Linux**:
+  * Sync `gtk_privacy_overlay_apply_styles` on config updates, ensure signal and timeout cleanup on `dispose` and `configureAppSwitcherProtection`, add `PRIVATE` include directories in `linux/CMakeLists.txt`, and refactor Linux GObject C/C++ sources into a strict one-type-per-file layered architecture (`config/`, `capabilities/`, `overlay/`).
+* **Example App**:
+  * Rewrite `example/` using `xue_hua_adaptive_sliding_layout` (`^3.6.3`), `signal_wire` (`^1.1.0`), and `xue_hua_file_operations` (`^1.7.1`) with three navigation branches (`/protection`, `/vault`, `/monitor`), full file-vault import/preview flow, and updated widget tests.
+* **Verification**:
+  * Verified across all 6 platforms: `dart analyze` & `flutter test` (root and example), Android Gradle `testDebugUnitTest`, iOS & macOS `swiftc` module + unit-test typecheck, Web `flutter build web`, and Linux & Windows C/C++ compilation under `clang++ -std=c++17 -Wall -Wextra -Werror`.
+
 ## 1.1.0
 
 * Replace `plugin_platform_interface` and manual `MethodChannel` / `EventChannel` string-map serialization with strongly-typed **Pigeon (`^30.0.4`)** code generation (`pigeons/messages.dart`, `ScreenProtectionHostApi`, and `ScreenProtectionFlutterApi`).

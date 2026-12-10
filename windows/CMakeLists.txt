@@ -20,6 +20,11 @@ set(PLUGIN_NAME "xue_hua_screen_protection_plugin")
 list(APPEND PLUGIN_SOURCES
   "messages.g.cpp"
   "messages.g.h"
+  "config/mask_overlay_config.h"
+  "security/display_affinity_controller.cpp"
+  "security/display_affinity_controller.h"
+  "overlay/privacy_overlay_window.cpp"
+  "overlay/privacy_overlay_window.h"
   "xue_hua_screen_protection_plugin.cpp"
   "xue_hua_screen_protection_plugin.h"
 )
@@ -54,6 +59,8 @@ target_compile_definitions(${PLUGIN_NAME} PRIVATE FLUTTER_PLUGIN_IMPL)
 # dependencies here.
 target_include_directories(${PLUGIN_NAME} INTERFACE
   "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(${PLUGIN_NAME} PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(${PLUGIN_NAME} PRIVATE flutter flutter_wrapper_plugin)
 
 # List of absolute paths to libraries that should be bundled with the plugin.

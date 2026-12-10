@@ -1,0 +1,9 @@
+#ifndef FLUTTER_PLUGIN_XUE_HUA_SCREEN_PROTECTION_LINUX_CAPABILITIES_H_
+#define FLUTTER_PLUGIN_XUE_HUA_SCREEN_PROTECTION_LINUX_CAPABILITIES_H_
+
+#include "messages.g.h"
+
+XueHuaScreenProtectionScreenProtectionCapabilitiesMessage*
+get_linux_capabilities_message();
+
+#endif  // FLUTTER_PLUGIN_XUE_HUA_SCREEN_PROTECTION_LINUX_CAPABILITIES_H_

@@ -81,8 +81,7 @@ class FakeScreenProtectionBackend implements ScreenProtectionBackend {
   }
 
   @override
-  Stream<ScreenProtectionEvent> get onProtectionEvent =>
-      eventController.stream;
+  Stream<ScreenProtectionEvent> get onProtectionEvent => eventController.stream;
 }
 
 void main() {
@@ -110,30 +109,33 @@ void main() {
     expect(await plugin.isSecureScreenEnabled(), isFalse);
   });
 
-  test('configureAppSwitcherProtection and status serialization work', () async {
-    final fakeBackend = FakeScreenProtectionBackend();
-    XueHuaScreenProtection.setBackendForTesting(fakeBackend);
-    addTearDown(() async {
-      await fakeBackend.eventController.close();
-      XueHuaScreenProtection.resetBackendForTesting();
-    });
-    const plugin = XueHuaScreenProtection.instance;
+  test(
+    'configureAppSwitcherProtection and status serialization work',
+    () async {
+      final fakeBackend = FakeScreenProtectionBackend();
+      XueHuaScreenProtection.setBackendForTesting(fakeBackend);
+      addTearDown(() async {
+        await fakeBackend.eventController.close();
+        XueHuaScreenProtection.resetBackendForTesting();
+      });
+      const plugin = XueHuaScreenProtection.instance;
 
-    const config = ScreenProtectionMaskConfig(
-      enabled: true,
-      style: ScreenProtectionMaskStyle.solidColor,
-      blurSigma: 25.0,
-      title: 'Vault Locked',
-    );
+      const config = ScreenProtectionMaskConfig(
+        enabled: true,
+        style: ScreenProtectionMaskStyle.solidColor,
+        blurSigma: 25.0,
+        title: 'Vault Locked',
+      );
 
-    expect(await plugin.configureAppSwitcherProtection(config), isTrue);
-    expect(fakeBackend.maskConfig, equals(config));
+      expect(await plugin.configureAppSwitcherProtection(config), isTrue);
+      expect(fakeBackend.maskConfig, equals(config));
 
-    await plugin.showPrivacyMask();
-    final status = await plugin.getProtectionStatus();
-    expect(status.isMaskCurrentlyVisible, isTrue);
-    expect(status.isAppSwitcherMaskEnabled, isTrue);
-  });
+      await plugin.showPrivacyMask();
+      final status = await plugin.getProtectionStatus();
+      expect(status.isMaskCurrentlyVisible, isTrue);
+      expect(status.isAppSwitcherMaskEnabled, isTrue);
+    },
+  );
 
   test('onScreenCaptured and onScreenRecordingChanged filter events', () async {
     final fakeBackend = FakeScreenProtectionBackend();
@@ -203,9 +205,7 @@ void main() {
             enableSecureScreen: true,
             watermarkText: 'CONFIDENTIAL',
             watermarkSubText: 'USER-01',
-            child: Scaffold(
-              body: Text('Secret Document'),
-            ),
+            child: Scaffold(body: Text('Secret Document')),
           ),
         ),
       );

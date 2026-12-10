@@ -1,89 +1,86 @@
 package com.kurban.xue_hua_screen_protection
 
-import io.flutter.plugin.common.MethodCall
-import io.flutter.plugin.common.MethodChannel
-import org.mockito.Mockito
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 internal class XueHuaScreenProtectionPluginTest {
+
     @Test
-    fun onMethodCall_setSecureScreen_returnsTrue() {
+    fun setSecureScreen_updatesAndQueriesState() {
         val plugin = XueHuaScreenProtectionPlugin()
 
-        val call = MethodCall("setSecureScreen", mapOf("enabled" to true))
-        val mockResult: MethodChannel.Result = Mockito.mock(MethodChannel.Result::class.java)
-        plugin.onMethodCall(call, mockResult)
+        assertTrue(plugin.setSecureScreen(true))
+        assertTrue(plugin.isSecureScreenEnabled())
 
-        Mockito.verify(mockResult).success(true)
+        assertTrue(plugin.setSecureScreen(false))
+        assertFalse(plugin.isSecureScreenEnabled())
     }
 
     @Test
-    fun onMethodCall_isSecureScreenEnabled_reflectsState() {
+    fun configureAppSwitcherProtection_updatesMaskStatus() {
         val plugin = XueHuaScreenProtectionPlugin()
 
-        val enableCall = MethodCall("setSecureScreen", mapOf("enabled" to true))
-        val enableResult: MethodChannel.Result = Mockito.mock(MethodChannel.Result::class.java)
-        plugin.onMethodCall(enableCall, enableResult)
+        val enableConfig = ScreenProtectionMaskConfigMessage(
+            enabled = true,
+            style = ScreenProtectionMaskStyleMessage.BLUR,
+            blurSigma = 20.0,
+            backgroundColor = 0xEB0F172A,
+            textColor = 0xFFFFFFFF,
+            title = "Vault Locked",
+            subtitle = "Hidden in switcher",
+            showLockIcon = true,
+            protectOnWindowBlur = true
+        )
+        assertTrue(plugin.configureAppSwitcherProtection(enableConfig))
 
-        val queryCall = MethodCall("isSecureScreenEnabled", null)
-        val queryResult: MethodChannel.Result = Mockito.mock(MethodChannel.Result::class.java)
-        plugin.onMethodCall(queryCall, queryResult)
+        val enabledStatus = plugin.getProtectionStatus()
+        assertFalse(enabledStatus.isSecureScreenEnabled)
+        assertTrue(enabledStatus.isAppSwitcherMaskEnabled)
+        assertFalse(enabledStatus.isScreenBeingRecorded)
+        assertFalse(enabledStatus.isMaskCurrentlyVisible)
+        assertEquals("android", enabledStatus.platform)
 
-        Mockito.verify(queryResult).success(true)
+        val disableConfig = ScreenProtectionMaskConfigMessage(
+            enabled = false,
+            style = ScreenProtectionMaskStyleMessage.NONE,
+            blurSigma = 0.0,
+            backgroundColor = 0xEB0F172A,
+            textColor = 0xFFFFFFFF,
+            title = "",
+            subtitle = "",
+            showLockIcon = false,
+            protectOnWindowBlur = false
+        )
+        assertTrue(plugin.configureAppSwitcherProtection(disableConfig))
 
-        val disableCall = MethodCall("setSecureScreen", mapOf("enabled" to false))
-        val disableResult: MethodChannel.Result = Mockito.mock(MethodChannel.Result::class.java)
-        plugin.onMethodCall(disableCall, disableResult)
-        Mockito.verify(disableResult).success(true)
-
-        val queryAfterDisableResult: MethodChannel.Result = Mockito.mock(MethodChannel.Result::class.java)
-        plugin.onMethodCall(queryCall, queryAfterDisableResult)
-        Mockito.verify(queryAfterDisableResult).success(false)
+        val disabledStatus = plugin.getProtectionStatus()
+        assertFalse(disabledStatus.isSecureScreenEnabled)
+        assertFalse(disabledStatus.isAppSwitcherMaskEnabled)
+        assertFalse(disabledStatus.isScreenBeingRecorded)
+        assertFalse(disabledStatus.isMaskCurrentlyVisible)
+        assertEquals("android", disabledStatus.platform)
     }
 
     @Test
-    fun onMethodCall_configureAppSwitcherProtection_togglesMaskStatus() {
+    fun getCapabilities_returnsAndroidCapabilities() {
+        val plugin = XueHuaScreenProtectionPlugin()
+        val capabilities = plugin.getCapabilities()
+
+        assertEquals("android", capabilities.platform)
+        assertTrue(capabilities.supportsHardwareAntiScreenshot)
+        assertTrue(capabilities.supportsHardwareAntiRecording)
+        assertTrue(capabilities.supportsScreenshotDetection)
+        assertTrue(capabilities.supportsRecordingDetection)
+        assertTrue(capabilities.supportsNativeAppSwitcherMask)
+    }
+
+    @Test
+    fun showAndHidePrivacyMask_returnTrue() {
         val plugin = XueHuaScreenProtectionPlugin()
 
-        val enableMaskCall = MethodCall(
-            "configureAppSwitcherProtection",
-            mapOf("enabled" to true, "style" to "blur")
-        )
-        val enableMaskResult: MethodChannel.Result = Mockito.mock(MethodChannel.Result::class.java)
-        plugin.onMethodCall(enableMaskCall, enableMaskResult)
-        Mockito.verify(enableMaskResult).success(true)
-
-        val statusCall = MethodCall("getProtectionStatus", null)
-        val statusEnabledResult: MethodChannel.Result = Mockito.mock(MethodChannel.Result::class.java)
-        plugin.onMethodCall(statusCall, statusEnabledResult)
-        Mockito.verify(statusEnabledResult).success(
-            mapOf(
-                "isSecureScreenEnabled" to false,
-                "isAppSwitcherMaskEnabled" to true,
-                "isScreenBeingRecorded" to false,
-                "isMaskCurrentlyVisible" to false,
-                "platform" to "android"
-            )
-        )
-
-        val disableMaskCall = MethodCall(
-            "configureAppSwitcherProtection",
-            mapOf("enabled" to false, "style" to "none")
-        )
-        val disableMaskResult: MethodChannel.Result = Mockito.mock(MethodChannel.Result::class.java)
-        plugin.onMethodCall(disableMaskCall, disableMaskResult)
-        Mockito.verify(disableMaskResult).success(true)
-
-        val statusDisabledResult: MethodChannel.Result = Mockito.mock(MethodChannel.Result::class.java)
-        plugin.onMethodCall(statusCall, statusDisabledResult)
-        Mockito.verify(statusDisabledResult).success(
-            mapOf(
-                "isSecureScreenEnabled" to false,
-                "isAppSwitcherMaskEnabled" to false,
-                "isScreenBeingRecorded" to false,
-                "isMaskCurrentlyVisible" to false,
-                "platform" to "android"
-            )
-        )
+        assertTrue(plugin.showPrivacyMask())
+        assertTrue(plugin.hidePrivacyMask())
     }
 }

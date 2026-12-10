@@ -141,7 +141,12 @@ class _ScreenProtectionScopeState extends State<ScreenProtectionScope>
   }
 
   Future<void> _refreshRecordingState() async {
-    final recording = await _plugin.isScreenBeingRecorded();
+    final bool recording;
+    try {
+      recording = await _plugin.isScreenBeingRecorded();
+    } catch (_) {
+      return;
+    }
     if (!mounted || !_isOnstage) {
       return;
     }

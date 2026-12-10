@@ -6,31 +6,11 @@ import XCTest
 
 class RunnerTests: XCTestCase {
 
-  func testSetAndQuerySecureScreen() {
+  func testSetAndQuerySecureScreen() throws {
     let plugin = XueHuaScreenProtectionPlugin()
 
-    let enableCall = FlutterMethodCall(
-      methodName: "setSecureScreen",
-      arguments: ["enabled": true]
-    )
-
-    let enableExpectation = expectation(description: "setSecureScreen completes")
-    plugin.handle(enableCall) { result in
-      XCTAssertEqual(result as? Bool, true)
-      enableExpectation.fulfill()
-    }
-    waitForExpectations(timeout: 1)
-
-    let queryCall = FlutterMethodCall(
-      methodName: "isSecureScreenEnabled",
-      arguments: nil
-    )
-    let queryExpectation = expectation(description: "isSecureScreenEnabled completes")
-    plugin.handle(queryCall) { result in
-      XCTAssertEqual(result as? Bool, true)
-      queryExpectation.fulfill()
-    }
-    waitForExpectations(timeout: 1)
+    XCTAssertTrue(try plugin.setSecureScreen(enabled: true))
+    XCTAssertTrue(try plugin.isSecureScreenEnabled())
 
     let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
     let window = scenes.flatMap(\.windows).first { !$0.isHidden } ?? UIApplication.shared.delegate?.window ?? nil
@@ -39,23 +19,8 @@ class RunnerTests: XCTestCase {
       XCTAssertNotEqual(winMaskEnabled, 0, "window.layer disableUpdateMask should be set when enabled")
     }
 
-    let disableCall = FlutterMethodCall(
-      methodName: "setSecureScreen",
-      arguments: ["enabled": false]
-    )
-    let disableExpectation = expectation(description: "disableSecureScreen completes")
-    plugin.handle(disableCall) { result in
-      XCTAssertEqual(result as? Bool, true)
-      disableExpectation.fulfill()
-    }
-    waitForExpectations(timeout: 1)
-
-    let queryDisabledExpectation = expectation(description: "isSecureScreenEnabled after disable completes")
-    plugin.handle(queryCall) { result in
-      XCTAssertEqual(result as? Bool, false)
-      queryDisabledExpectation.fulfill()
-    }
-    waitForExpectations(timeout: 1)
+    XCTAssertTrue(try plugin.setSecureScreen(enabled: false))
+    XCTAssertFalse(try plugin.isSecureScreenEnabled())
 
     if let window = window {
       let winMaskDisabled = (window.layer.value(forKey: "disableUpdateMask") as? NSNumber)?.intValue ?? -1
@@ -67,17 +32,51 @@ class RunnerTests: XCTestCase {
     }
   }
 
-  func testGetCapabilitiesReturnsIOS() {
+  func testGetCapabilitiesReturnsIOS() throws {
     let plugin = XueHuaScreenProtectionPlugin()
-    let call = FlutterMethodCall(methodName: "getCapabilities", arguments: nil)
+    let capabilities = try plugin.getCapabilities()
 
-    let expectation = expectation(description: "getCapabilities completes")
-    plugin.handle(call) { result in
-      let map = result as? [String: Any]
-      XCTAssertEqual(map?["platform"] as? String, "ios")
-      XCTAssertEqual(map?["supportsHardwareAntiScreenshot"] as? Bool, true)
-      expectation.fulfill()
-    }
-    waitForExpectations(timeout: 1)
+    XCTAssertEqual(capabilities.platform, "ios")
+    XCTAssertTrue(capabilities.supportsHardwareAntiScreenshot)
+    XCTAssertTrue(capabilities.supportsHardwareAntiRecording)
+    XCTAssertTrue(capabilities.supportsScreenshotDetection)
+    XCTAssertTrue(capabilities.supportsRecordingDetection)
+    XCTAssertTrue(capabilities.supportsNativeAppSwitcherMask)
+    XCTAssertTrue(capabilities.supportsNativeBlurEffect)
+  }
+
+  func testConfigureAppSwitcherProtectionUpdatesStatus() throws {
+    let plugin = XueHuaScreenProtectionPlugin()
+
+    let enableConfig = ScreenProtectionMaskConfigMessage(
+      enabled: true,
+      style: .blur,
+      blurSigma: 20.0,
+      backgroundColor: 0xEB0F172A,
+      textColor: 0xFFFFFFFF,
+      title: "Vault Locked",
+      subtitle: "Hidden",
+      showLockIcon: true,
+      protectOnWindowBlur: true
+    )
+    XCTAssertTrue(try plugin.configureAppSwitcherProtection(config: enableConfig))
+    let enabledStatus = try plugin.getProtectionStatus()
+    XCTAssertTrue(enabledStatus.isAppSwitcherMaskEnabled)
+    XCTAssertEqual(enabledStatus.platform, "ios")
+
+    let disableConfig = ScreenProtectionMaskConfigMessage(
+      enabled: false,
+      style: .none,
+      blurSigma: 0.0,
+      backgroundColor: 0xEB0F172A,
+      textColor: 0xFFFFFFFF,
+      title: "",
+      subtitle: "",
+      showLockIcon: false,
+      protectOnWindowBlur: false
+    )
+    XCTAssertTrue(try plugin.configureAppSwitcherProtection(config: disableConfig))
+    let disabledStatus = try plugin.getProtectionStatus()
+    XCTAssertFalse(disabledStatus.isAppSwitcherMaskEnabled)
   }
 }

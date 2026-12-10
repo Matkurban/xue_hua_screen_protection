@@ -8,7 +8,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late PigeonScreenProtectionBackend backend;
-  final MessageCodec<Object?> codec = ScreenProtectionHostApi.pigeonChannelCodec;
+  final MessageCodec<Object?> codec =
+      ScreenProtectionHostApi.pigeonChannelCodec;
 
   bool secureState = false;
   bool maskVisibleState = false;
@@ -24,7 +25,9 @@ void main() {
       codec,
     );
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockDecodedMessageHandler<Object?>(channel, (Object? message) async {
+        .setMockDecodedMessageHandler<Object?>(channel, (
+          Object? message,
+        ) async {
           final args = message as List<Object?>?;
           final result = handler(args);
           return <Object?>[result];
@@ -63,24 +66,19 @@ void main() {
       secureState = (args?[0] as bool?) ?? false;
       return true;
     });
-    registerMockPigeonHostHandler(
-      'isSecureScreenEnabled',
-      (_) => secureState,
-    );
-    registerMockPigeonHostHandler(
-      'configureAppSwitcherProtection',
-      (List<Object?>? args) {
-        lastMaskConfig = args?[0] as ScreenProtectionMaskConfigMessage?;
-        return true;
-      },
-    );
-    registerMockPigeonHostHandler(
-      'configureWebProtection',
-      (List<Object?>? args) {
-        lastWebConfig = args?[0] as WebProtectionConfigMessage?;
-        return false;
-      },
-    );
+    registerMockPigeonHostHandler('isSecureScreenEnabled', (_) => secureState);
+    registerMockPigeonHostHandler('configureAppSwitcherProtection', (
+      List<Object?>? args,
+    ) {
+      lastMaskConfig = args?[0] as ScreenProtectionMaskConfigMessage?;
+      return true;
+    });
+    registerMockPigeonHostHandler('configureWebProtection', (
+      List<Object?>? args,
+    ) {
+      lastWebConfig = args?[0] as WebProtectionConfigMessage?;
+      return false;
+    });
     registerMockPigeonHostHandler('isScreenBeingRecorded', (_) => false);
     registerMockPigeonHostHandler('getProtectionStatus', (_) {
       return ScreenProtectionStatusMessage(
@@ -132,98 +130,89 @@ void main() {
     },
   );
 
-  test(
-    'getProtectionStatus, show/hide mask, and getCapabilities decode Pigeon messages',
-    () async {
-      await backend.setSecureScreen(true);
-      await backend.configureAppSwitcherProtection(
-        const ScreenProtectionMaskConfig(),
-      );
-      expect(await backend.showPrivacyMask(), isTrue);
+  test('getProtectionStatus, show/hide mask, and getCapabilities decode Pigeon messages', () async {
+    await backend.setSecureScreen(true);
+    await backend.configureAppSwitcherProtection(
+      const ScreenProtectionMaskConfig(),
+    );
+    expect(await backend.showPrivacyMask(), isTrue);
 
-      final status = await backend.getProtectionStatus();
-      expect(status.platform, 'android');
-      expect(status.isSecureScreenEnabled, isTrue);
-      expect(status.isAppSwitcherMaskEnabled, isTrue);
-      expect(status.isMaskCurrentlyVisible, isTrue);
+    final status = await backend.getProtectionStatus();
+    expect(status.platform, 'android');
+    expect(status.isSecureScreenEnabled, isTrue);
+    expect(status.isAppSwitcherMaskEnabled, isTrue);
+    expect(status.isMaskCurrentlyVisible, isTrue);
 
-      expect(await backend.hidePrivacyMask(), isTrue);
-      expect(await backend.isScreenBeingRecorded(), isFalse);
+    expect(await backend.hidePrivacyMask(), isTrue);
+    expect(await backend.isScreenBeingRecorded(), isFalse);
 
-      final caps = await backend.getCapabilities();
-      expect(caps.platform, 'android');
-      expect(caps.osVersion, 'Android 15 (API 35)');
-      expect(caps.supportsHardwareAntiScreenshot, isTrue);
-      expect(caps.supportsRecordingDetection, isTrue);
-      expect(caps.limitations, equals(<String>['Note']));
-    },
-  );
+    final caps = await backend.getCapabilities();
+    expect(caps.platform, 'android');
+    expect(caps.osVersion, 'Android 15 (API 35)');
+    expect(caps.supportsHardwareAntiScreenshot, isTrue);
+    expect(caps.supportsRecordingDetection, isTrue);
+    expect(caps.limitations, equals(<String>['Note']));
+  });
 
-  test(
-    'configureAppSwitcherProtection and configureWebProtection encode Pigeon messages',
-    () async {
-      const config = ScreenProtectionMaskConfig(
+  test('configureAppSwitcherProtection and configureWebProtection encode Pigeon messages', () async {
+    const config = ScreenProtectionMaskConfig(
+      enabled: true,
+      style: ScreenProtectionMaskStyle.blur,
+      blurSigma: 18.0,
+      title: 'Pigeon Mask',
+    );
+    expect(await backend.configureAppSwitcherProtection(config), isTrue);
+    expect(lastMaskConfig, isNotNull);
+    expect(lastMaskConfig!.enabled, isTrue);
+    expect(lastMaskConfig!.style, ScreenProtectionMaskStyleMessage.blur);
+    expect(lastMaskConfig!.blurSigma, 18.0);
+    expect(lastMaskConfig!.title, 'Pigeon Mask');
+
+    // Style `none` normalizes `enabled` to false in the Pigeon payload.
+    await backend.configureAppSwitcherProtection(
+      const ScreenProtectionMaskConfig(
         enabled: true,
-        style: ScreenProtectionMaskStyle.blur,
-        blurSigma: 18.0,
-        title: 'Pigeon Mask',
-      );
-      expect(await backend.configureAppSwitcherProtection(config), isTrue);
-      expect(lastMaskConfig, isNotNull);
-      expect(lastMaskConfig!.enabled, isTrue);
-      expect(lastMaskConfig!.style, ScreenProtectionMaskStyleMessage.blur);
-      expect(lastMaskConfig!.blurSigma, 18.0);
-      expect(lastMaskConfig!.title, 'Pigeon Mask');
+        style: ScreenProtectionMaskStyle.none,
+      ),
+    );
+    expect(lastMaskConfig!.enabled, isFalse);
 
-      // Style `none` normalizes `enabled` to false in the Pigeon payload.
-      await backend.configureAppSwitcherProtection(
-        const ScreenProtectionMaskConfig(
-          enabled: true,
-          style: ScreenProtectionMaskStyle.none,
-        ),
-      );
-      expect(lastMaskConfig!.enabled, isFalse);
+    const webConfig = WebProtectionConfig(
+      disableContextMenu: false,
+      disablePrint: true,
+    );
+    expect(await backend.configureWebProtection(webConfig), isFalse);
+    expect(lastWebConfig, isNotNull);
+    expect(lastWebConfig!.disableContextMenu, isFalse);
+    expect(lastWebConfig!.disablePrint, isTrue);
+  });
 
-      const webConfig = WebProtectionConfig(
-        disableContextMenu: false,
-        disablePrint: true,
-      );
-      expect(await backend.configureWebProtection(webConfig), isFalse);
-      expect(lastWebConfig, isNotNull);
-      expect(lastWebConfig!.disableContextMenu, isFalse);
-      expect(lastWebConfig!.disablePrint, isTrue);
-    },
-  );
+  test('ScreenProtectionFlutterApi delivers strongly-typed events to onProtectionEvent stream', () async {
+    final events = <ScreenProtectionEvent>[];
+    final sub = backend.onProtectionEvent.listen(events.add);
 
-  test(
-    'ScreenProtectionFlutterApi delivers strongly-typed events to onProtectionEvent stream',
-    () async {
-      final events = <ScreenProtectionEvent>[];
-      final sub = backend.onProtectionEvent.listen(events.add);
+    final eventMessage = ScreenProtectionEventMessage(
+      type: ScreenProtectionEventTypeMessage.screenshotTaken,
+      timestamp: 1700000000000,
+      platform: 'android',
+      isCaptured: false,
+      metadata: <String, Object?>{'source': 'ScreenCaptureCallback_API34'},
+    );
 
-      final eventMessage = ScreenProtectionEventMessage(
-        type: ScreenProtectionEventTypeMessage.screenshotTaken,
-        timestamp: 1700000000000,
-        platform: 'android',
-        isCaptured: false,
-        metadata: <String, Object?>{'source': 'ScreenCaptureCallback_API34'},
-      );
+    final ByteData? encoded = codec.encodeMessage(<Object?>[eventMessage]);
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(
+          'dev.flutter.pigeon.xue_hua_screen_protection.ScreenProtectionFlutterApi.onProtectionEvent',
+          encoded,
+          (_) {},
+        );
+    await Future<void>.delayed(Duration.zero);
 
-      final ByteData? encoded = codec.encodeMessage(<Object?>[eventMessage]);
-      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .handlePlatformMessage(
-            'dev.flutter.pigeon.xue_hua_screen_protection.ScreenProtectionFlutterApi.onProtectionEvent',
-            encoded,
-            (_) {},
-          );
-      await Future<void>.delayed(Duration.zero);
+    expect(events, hasLength(1));
+    expect(events.first.type, ScreenProtectionEventType.screenshotTaken);
+    expect(events.first.platform, 'android');
+    expect(events.first.metadata['source'], 'ScreenCaptureCallback_API34');
 
-      expect(events, hasLength(1));
-      expect(events.first.type, ScreenProtectionEventType.screenshotTaken);
-      expect(events.first.platform, 'android');
-      expect(events.first.metadata['source'], 'ScreenCaptureCallback_API34');
-
-      await sub.cancel();
-    },
-  );
+    await sub.cancel();
+  });
 }

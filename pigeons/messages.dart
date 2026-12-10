@@ -4,8 +4,7 @@ import 'package:pigeon/pigeon.dart';
   PigeonOptions(
     dartOut: 'lib/src/pigeon/messages.g.dart',
     dartOptions: DartOptions(),
-    kotlinOut:
-        'android/src/main/kotlin/com/kurban/xue_hua_screen_protection/Messages.g.kt',
+    kotlinOut: 'android/src/main/kotlin/com/kurban/xue_hua_screen_protection/Messages.g.kt',
     kotlinOptions: KotlinOptions(
       package: 'com.kurban.xue_hua_screen_protection',
     ),
@@ -24,11 +23,7 @@ import 'package:pigeon/pigeon.dart';
   ),
 )
 /// Visual style applied to the native or DOM privacy overlay.
-enum ScreenProtectionMaskStyleMessage {
-  blur,
-  solidColor,
-  none,
-}
+enum ScreenProtectionMaskStyleMessage { blur, solidColor, none }
 
 /// Types of security and lifecycle events emitted by the host platform.
 enum ScreenProtectionEventTypeMessage {

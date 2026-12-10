@@ -205,14 +205,23 @@ final class ScreenProtectionCoordinator {
     if (onstageScopes.isNotEmpty) {
       _scopeSessionActive = true;
       _updateDesiredFromOnstageScopes(onstageScopes);
-      unawaited(_reconcile());
+      unawaited(_reconcileSafely());
       return;
     }
 
     if (_scopeSessionActive) {
       _desiredSecureScreen = _imperativeSecureScreen;
       _desiredMaskConfig = _imperativeMaskConfig;
-      unawaited(_reconcile());
+      unawaited(_reconcileSafely());
+    }
+  }
+
+  Future<void> _reconcileSafely() async {
+    try {
+      await _reconcile();
+    } catch (_) {
+      // Ignore platform/missing-plugin exceptions during background
+      // lifecycle reconciliation (e.g. widget tests or engine detachment).
     }
   }
 

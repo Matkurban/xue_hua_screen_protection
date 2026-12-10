@@ -8,7 +8,10 @@
 #include <optional>
 #include <string>
 
+#include "config/mask_overlay_config.h"
 #include "messages.g.h"
+#include "overlay/privacy_overlay_window.h"
+#include "security/display_affinity_controller.h"
 
 namespace xue_hua_screen_protection {
 
@@ -42,19 +45,13 @@ class XueHuaScreenProtectionPlugin : public flutter::Plugin,
 
  private:
   HWND GetMainWindowHandle() const;
-  bool ApplyDisplayAffinity(bool enabled);
+  void EnsureClipboardListenerRegistered(HWND hwnd);
   void SetPrivacyMaskVisible(bool visible, const std::string &reason);
-  void EnsureOverlayWindowCreated(HWND parent_hwnd);
-  void DestroyOverlayWindow();
-  void UpdateOverlayLayout(HWND parent_hwnd);
   void EmitEvent(ScreenProtectionEventTypeMessage type,
                  const flutter::EncodableMap &metadata = {});
 
   std::optional<LRESULT> HandleWindowProc(HWND hwnd, UINT message,
                                           WPARAM wparam, LPARAM lparam);
-
-  static LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT message, WPARAM wparam,
-                                         LPARAM lparam);
 
   flutter::PluginRegistrarWindows *registrar_ = nullptr;
   std::unique_ptr<ScreenProtectionFlutterApi> flutter_api_;
@@ -62,22 +59,12 @@ class XueHuaScreenProtectionPlugin : public flutter::Plugin,
   int window_proc_id_ = -1;
   bool clipboard_listener_registered_ = false;
   HWND tracked_hwnd_ = nullptr;
-  HWND overlay_hwnd_ = nullptr;
 
-  bool is_secure_screen_enabled_ = false;
+  DisplayAffinityController display_affinity_controller_;
+  PrivacyOverlayWindow privacy_overlay_window_;
+  MaskOverlayConfig mask_config_;
+
   bool is_mask_currently_visible_ = false;
-
-  bool mask_enabled_ = false;
-  ScreenProtectionMaskStyleMessage mask_style_ =
-      ScreenProtectionMaskStyleMessage::kBlur;
-  uint32_t mask_background_color_ = 0xEB0F172A;
-  uint32_t mask_text_color_ = 0xFFFFFFFF;
-  std::string mask_title_ = "Privacy Protected";
-  std::string mask_subtitle_ =
-      "Screen content is hidden to protect sensitive information.";
-  bool mask_show_lock_icon_ = true;
-  bool protect_on_window_blur_ = true;
-
   ULONGLONG last_screenshot_tick_ = 0;
 };
 

@@ -9,42 +9,11 @@
 #include <string>
 #include <utility>
 
-#ifndef WDA_NONE
-#define WDA_NONE 0x00000000
-#endif
-
-#ifndef WDA_MONITOR
-#define WDA_MONITOR 0x00000001
-#endif
-
-#ifndef WDA_EXCLUDEFROMCAPTURE
-#define WDA_EXCLUDEFROMCAPTURE 0x00000011
-#endif
-
 namespace xue_hua_screen_protection {
 
 namespace {
 
-constexpr wchar_t kOverlayClassName[] = L"XueHuaScreenProtectionOverlayClass";
 constexpr ULONGLONG kScreenshotDebounceMs = 1200;
-
-std::wstring Utf8ToWide(const std::string &utf8) {
-  if (utf8.empty()) return std::wstring();
-  int count = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(),
-                                  static_cast<int>(utf8.size()), nullptr, 0);
-  if (count <= 0) return std::wstring();
-  std::wstring wide(static_cast<size_t>(count), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()),
-                      &wide[0], count);
-  return wide;
-}
-
-COLORREF ArgbToColorRef(uint32_t argb) {
-  BYTE r = static_cast<BYTE>((argb >> 16) & 0xFF);
-  BYTE g = static_cast<BYTE>((argb >> 8) & 0xFF);
-  BYTE b = static_cast<BYTE>(argb & 0xFF);
-  return RGB(r, g, b);
-}
 
 int64_t CurrentEpochMillis() {
   using namespace std::chrono;
@@ -76,7 +45,7 @@ XueHuaScreenProtectionPlugin::XueHuaScreenProtectionPlugin(
 }
 
 XueHuaScreenProtectionPlugin::~XueHuaScreenProtectionPlugin() {
-  DestroyOverlayWindow();
+  privacy_overlay_window_.Destroy();
   if (clipboard_listener_registered_ && tracked_hwnd_ != nullptr &&
       IsWindow(tracked_hwnd_)) {
     RemoveClipboardFormatListener(tracked_hwnd_);
@@ -100,49 +69,26 @@ HWND XueHuaScreenProtectionPlugin::GetMainWindowHandle() const {
   return root_hwnd != nullptr ? root_hwnd : view_hwnd;
 }
 
-bool XueHuaScreenProtectionPlugin::ApplyDisplayAffinity(bool enabled) {
-  is_secure_screen_enabled_ = enabled;
-  HWND hwnd = GetMainWindowHandle();
-  if (hwnd == nullptr) {
-    // Still store state for unit tests or pre-window initialization.
-    return true;
-  }
-
-  if (!clipboard_listener_registered_ && IsWindow(hwnd)) {
+void XueHuaScreenProtectionPlugin::EnsureClipboardListenerRegistered(
+    HWND hwnd) {
+  if (!clipboard_listener_registered_ && hwnd != nullptr && IsWindow(hwnd)) {
     if (AddClipboardFormatListener(hwnd)) {
       clipboard_listener_registered_ = true;
       tracked_hwnd_ = hwnd;
     }
   }
-
-  if (enabled) {
-    // Try WDA_EXCLUDEFROMCAPTURE first (Windows 10 2004+ / Build 19041+).
-    if (!SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)) {
-      // Fallback to WDA_MONITOR on earlier Windows versions.
-      SetWindowDisplayAffinity(hwnd, WDA_MONITOR);
-    }
-  } else {
-    SetWindowDisplayAffinity(hwnd, WDA_NONE);
-  }
-  return true;
 }
 
 std::optional<LRESULT> XueHuaScreenProtectionPlugin::HandleWindowProc(
     HWND hwnd, UINT message, WPARAM wparam, LPARAM /*lparam*/) {
-  if (!clipboard_listener_registered_ && IsWindow(hwnd)) {
-    if (AddClipboardFormatListener(hwnd)) {
-      clipboard_listener_registered_ = true;
-      tracked_hwnd_ = hwnd;
-    }
-  }
+  EnsureClipboardListenerRegistered(hwnd);
+  display_affinity_controller_.EnsureApplied(hwnd);
 
   switch (message) {
     case WM_ACTIVATE: {
       WORD state = LOWORD(wparam);
       if (state == WA_INACTIVE) {
-        if (mask_enabled_ &&
-            mask_style_ != ScreenProtectionMaskStyleMessage::kNone &&
-            protect_on_window_blur_) {
+        if (mask_config_.IsActive() && mask_config_.protect_on_window_blur) {
           SetPrivacyMaskVisible(true, "window_deactivated");
         }
       } else {
@@ -154,7 +100,7 @@ std::optional<LRESULT> XueHuaScreenProtectionPlugin::HandleWindowProc(
     }
     case WM_SIZE: {
       if (is_mask_currently_visible_) {
-        UpdateOverlayLayout(hwnd);
+        privacy_overlay_window_.UpdateLayout(hwnd);
       }
       break;
     }
@@ -190,136 +136,11 @@ std::optional<LRESULT> XueHuaScreenProtectionPlugin::HandleWindowProc(
   return std::nullopt;
 }
 
-LRESULT CALLBACK XueHuaScreenProtectionPlugin::OverlayWndProc(HWND hwnd,
-                                                              UINT message,
-                                                              WPARAM wparam,
-                                                              LPARAM lparam) {
-  auto *self = reinterpret_cast<XueHuaScreenProtectionPlugin *>(
-      GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-
-  if (message == WM_NCCREATE) {
-    auto *create_struct = reinterpret_cast<CREATESTRUCTW *>(lparam);
-    SetWindowLongPtrW(
-        hwnd, GWLP_USERDATA,
-        reinterpret_cast<LONG_PTR>(create_struct->lpCreateParams));
-    return DefWindowProcW(hwnd, message, wparam, lparam);
-  }
-
-  if (message == WM_PAINT && self != nullptr) {
-    PAINTSTRUCT ps;
-    HDC hdc = BeginPaint(hwnd, &ps);
-
-    RECT client_rect;
-    GetClientRect(hwnd, &client_rect);
-
-    HBRUSH bg_brush =
-        CreateSolidBrush(ArgbToColorRef(self->mask_background_color_));
-    FillRect(hdc, &client_rect, bg_brush);
-    DeleteObject(bg_brush);
-
-    SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, ArgbToColorRef(self->mask_text_color_));
-
-    int center_y = (client_rect.bottom - client_rect.top) / 2;
-
-    if (!self->mask_title_.empty()) {
-      HFONT title_font = CreateFontW(
-          28, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-          DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-      HGDIOBJ old_font = SelectObject(hdc, title_font);
-
-      RECT title_rect = client_rect;
-      title_rect.top = center_y - 36;
-      title_rect.bottom = center_y + 4;
-      std::wstring wide_title = Utf8ToWide(
-          self->mask_show_lock_icon_ ? ("[LOCKED] " + self->mask_title_)
-                                     : self->mask_title_);
-      DrawTextW(hdc, wide_title.c_str(), -1, &title_rect,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-
-      SelectObject(hdc, old_font);
-      DeleteObject(title_font);
-    }
-
-    if (!self->mask_subtitle_.empty()) {
-      HFONT sub_font = CreateFontW(
-          18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-          DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-      HGDIOBJ old_font = SelectObject(hdc, sub_font);
-
-      RECT sub_rect = client_rect;
-      sub_rect.top = center_y + 10;
-      sub_rect.bottom = center_y + 60;
-      std::wstring wide_sub = Utf8ToWide(self->mask_subtitle_);
-      DrawTextW(hdc, wide_sub.c_str(), -1, &sub_rect,
-                DT_CENTER | DT_WORDBREAK);
-
-      SelectObject(hdc, old_font);
-      DeleteObject(sub_font);
-    }
-
-    EndPaint(hwnd, &ps);
-    return 0;
-  }
-
-  return DefWindowProcW(hwnd, message, wparam, lparam);
-}
-
-void XueHuaScreenProtectionPlugin::EnsureOverlayWindowCreated(
-    HWND parent_hwnd) {
-  if (overlay_hwnd_ != nullptr && IsWindow(overlay_hwnd_)) {
-    return;
-  }
-
-  HINSTANCE instance = GetModuleHandleW(nullptr);
-  WNDCLASSEXW wc = {};
-  wc.cbSize = sizeof(WNDCLASSEXW);
-  if (!GetClassInfoExW(instance, kOverlayClassName, &wc)) {
-    wc.style = CS_HREDRAW | CS_VREDRAW;
-    wc.lpfnWndProc = OverlayWndProc;
-    wc.hInstance = instance;
-    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.lpszClassName = kOverlayClassName;
-    RegisterClassExW(&wc);
-  }
-
-  RECT rect;
-  GetClientRect(parent_hwnd, &rect);
-
-  overlay_hwnd_ = CreateWindowExW(
-      WS_EX_TOPMOST, kOverlayClassName, L"", WS_CHILD | WS_CLIPSIBLINGS, 0, 0,
-      rect.right - rect.left, rect.bottom - rect.top, parent_hwnd, nullptr,
-      instance, this);
-}
-
-void XueHuaScreenProtectionPlugin::UpdateOverlayLayout(HWND parent_hwnd) {
-  if (overlay_hwnd_ == nullptr || !IsWindow(overlay_hwnd_)) return;
-  RECT rect;
-  GetClientRect(parent_hwnd, &rect);
-  SetWindowPos(overlay_hwnd_, HWND_TOP, 0, 0, rect.right - rect.left,
-               rect.bottom - rect.top, SWP_SHOWWINDOW);
-  InvalidateRect(overlay_hwnd_, nullptr, TRUE);
-}
-
-void XueHuaScreenProtectionPlugin::DestroyOverlayWindow() {
-  if (overlay_hwnd_ != nullptr && IsWindow(overlay_hwnd_)) {
-    DestroyWindow(overlay_hwnd_);
-  }
-  overlay_hwnd_ = nullptr;
-}
-
 void XueHuaScreenProtectionPlugin::SetPrivacyMaskVisible(
     bool visible, const std::string &reason) {
   HWND parent_hwnd = GetMainWindowHandle();
   if (visible) {
-    if (parent_hwnd != nullptr && IsWindow(parent_hwnd)) {
-      EnsureOverlayWindowCreated(parent_hwnd);
-      UpdateOverlayLayout(parent_hwnd);
-      ShowWindow(overlay_hwnd_, SW_SHOW);
-      UpdateWindow(overlay_hwnd_);
-    }
+    privacy_overlay_window_.Show(parent_hwnd);
     if (!is_mask_currently_visible_) {
       is_mask_currently_visible_ = true;
       EmitEvent(ScreenProtectionEventTypeMessage::kMaskShown,
@@ -327,9 +148,7 @@ void XueHuaScreenProtectionPlugin::SetPrivacyMaskVisible(
                   flutter::EncodableValue(reason)}});
     }
   } else {
-    if (overlay_hwnd_ != nullptr && IsWindow(overlay_hwnd_)) {
-      ShowWindow(overlay_hwnd_, SW_HIDE);
-    }
+    privacy_overlay_window_.Hide();
     if (is_mask_currently_visible_) {
       is_mask_currently_visible_ = false;
       EmitEvent(ScreenProtectionEventTypeMessage::kMaskHidden,
@@ -356,32 +175,27 @@ void XueHuaScreenProtectionPlugin::EmitEvent(
 // -----------------------------------------------------------------------------
 
 ErrorOr<bool> XueHuaScreenProtectionPlugin::SetSecureScreen(bool enabled) {
-  return ApplyDisplayAffinity(enabled);
+  HWND hwnd = GetMainWindowHandle();
+  EnsureClipboardListenerRegistered(hwnd);
+  return display_affinity_controller_.Apply(hwnd, enabled);
 }
 
 ErrorOr<bool> XueHuaScreenProtectionPlugin::IsSecureScreenEnabled() {
-  return is_secure_screen_enabled_;
+  return display_affinity_controller_.IsEnabled();
 }
 
 ErrorOr<bool> XueHuaScreenProtectionPlugin::ConfigureAppSwitcherProtection(
     const ScreenProtectionMaskConfigMessage &config) {
-  mask_enabled_ = config.enabled();
-  mask_style_ = config.style();
-  (void)config.blur_sigma();
-  mask_background_color_ = static_cast<uint32_t>(config.background_color());
-  mask_text_color_ = static_cast<uint32_t>(config.text_color());
-  mask_title_ =
-      config.title().empty() ? "Privacy Protected" : config.title();
-  mask_subtitle_ = config.subtitle();
-  mask_show_lock_icon_ = config.show_lock_icon();
-  protect_on_window_blur_ = config.protect_on_window_blur();
+  mask_config_.UpdateFrom(config);
+  privacy_overlay_window_.UpdateConfig(mask_config_);
 
-  if (!mask_enabled_ ||
-      mask_style_ == ScreenProtectionMaskStyleMessage::kNone) {
+  if (!mask_config_.IsActive()) {
     SetPrivacyMaskVisible(false, "config_disabled");
   } else if (is_mask_currently_visible_) {
     HWND hwnd = GetMainWindowHandle();
-    if (hwnd != nullptr) UpdateOverlayLayout(hwnd);
+    if (hwnd != nullptr) {
+      privacy_overlay_window_.UpdateLayout(hwnd);
+    }
   }
   return true;
 }
@@ -398,9 +212,8 @@ ErrorOr<bool> XueHuaScreenProtectionPlugin::IsScreenBeingRecorded() {
 ErrorOr<ScreenProtectionStatusMessage>
 XueHuaScreenProtectionPlugin::GetProtectionStatus() {
   return ScreenProtectionStatusMessage(
-      is_secure_screen_enabled_,
-      mask_enabled_ && mask_style_ != ScreenProtectionMaskStyleMessage::kNone,
-      false, is_mask_currently_visible_, "windows");
+      display_affinity_controller_.IsEnabled(), mask_config_.IsActive(), false,
+      is_mask_currently_visible_, "windows");
 }
 
 ErrorOr<ScreenProtectionCapabilitiesMessage>
@@ -409,9 +222,11 @@ XueHuaScreenProtectionPlugin::GetCapabilities() {
   flutter::EncodableList limitations = {
       flutter::EncodableValue(
           "Windows blocks all screen recording and screenshots at the DWM level via SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE), so separate active-recording detection is not exposed by Win32."),
+      flutter::EncodableValue(
+          "Windows privacy mask renders as a solid-color GDI overlay rather than a native backdrop blur effect."),
   };
   return ScreenProtectionCapabilitiesMessage("windows", os_ver, true, true,
-                                             true, false, true, true,
+                                             true, false, true, false,
                                              limitations);
 }
 
