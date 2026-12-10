@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.kurban.xue_hua_screen_protection_example"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
