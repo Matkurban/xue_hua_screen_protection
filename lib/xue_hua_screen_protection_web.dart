@@ -36,9 +36,12 @@ class XueHuaScreenProtectionWeb implements ScreenProtectionBackend {
   final StreamController<ScreenProtectionEvent> _eventController =
       StreamController<ScreenProtectionEvent>.broadcast();
 
+  static const Duration _screenshotDebounce = Duration(milliseconds: 800);
+
   bool _isSecureScreenEnabled = false;
   bool _isMaskVisible = false;
   Timer? _screenshotFlashTimer;
+  DateTime? _lastScreenshotEventAt;
   ScreenProtectionMaskConfig _maskConfig =
       const ScreenProtectionMaskConfig.disabled();
   WebProtectionConfig _webConfig = const WebProtectionConfig();
@@ -159,15 +162,20 @@ class XueHuaScreenProtectionWeb implements ScreenProtectionBackend {
           }
         });
       }
-      _emitEvent(
-        ScreenProtectionEventType.screenshotTaken,
-        metadata: <String, dynamic>{
-          'key': key,
-          'ctrlKey': event.ctrlKey,
-          'metaKey': event.metaKey,
-          'shiftKey': event.shiftKey,
-        },
-      );
+      final now = DateTime.now();
+      if (_lastScreenshotEventAt == null ||
+          now.difference(_lastScreenshotEventAt!) >= _screenshotDebounce) {
+        _lastScreenshotEventAt = now;
+        _emitEvent(
+          ScreenProtectionEventType.screenshotTaken,
+          metadata: <String, dynamic>{
+            'key': key,
+            'ctrlKey': event.ctrlKey,
+            'metaKey': event.metaKey,
+            'shiftKey': event.shiftKey,
+          },
+        );
+      }
       return;
     }
 
