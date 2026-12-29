@@ -19,10 +19,10 @@ struct _XueHuaScreenProtectionPlugin {
   XueHuaScreenProtectionScreenProtectionFlutterApi* flutter_api;
 
   gboolean is_secure_screen_enabled;
-  gboolean mask_enabled_by_secure;
-  XueHuaScreenProtectionScreenProtectionMaskStyleMessage prev_mask_style;
-  gboolean prev_protect_on_window_blur;
-  MaskOverlayConfig mask_config;
+  gboolean manual_mask_requested;
+  gboolean auto_mask_requested;
+  MaskOverlayConfig user_mask_config;
+  MaskOverlayConfig default_mask_config;
   GtkPrivacyOverlay overlay;
 
   GtkWindow* tracked_window;
@@ -75,21 +75,44 @@ static void on_overlay_visibility_changed(gboolean visible,
       reason);
 }
 
-static void set_mask_visible(XueHuaScreenProtectionPlugin* self,
-                             gboolean visible,
-                             const gchar* reason) {
+static const MaskOverlayConfig* effective_mask_config(
+    const XueHuaScreenProtectionPlugin* self) {
+  if (mask_overlay_config_is_active(&self->user_mask_config)) {
+    return &self->user_mask_config;
+  }
+  return &self->default_mask_config;
+}
+
+static gboolean is_effective_mask_armed(
+    const XueHuaScreenProtectionPlugin* self) {
+  return mask_overlay_config_is_active(&self->user_mask_config) ||
+         self->is_secure_screen_enabled;
+}
+
+static gboolean should_mask_on_focus_out(
+    const XueHuaScreenProtectionPlugin* self) {
+  if (mask_overlay_config_is_active(&self->user_mask_config)) {
+    return self->user_mask_config.protect_on_window_blur;
+  }
+  return self->is_secure_screen_enabled;
+}
+
+static void reconcile_mask_visibility(XueHuaScreenProtectionPlugin* self,
+                                      const gchar* reason) {
   ensure_window_signals_connected(self);
-  gtk_privacy_overlay_set_visible(&self->overlay, &self->mask_config, visible,
-                                  reason);
+  const gboolean should_show =
+      self->manual_mask_requested || self->auto_mask_requested;
+  gtk_privacy_overlay_set_visible(&self->overlay, effective_mask_config(self),
+                                  should_show, reason);
 }
 
 static gboolean delayed_focus_out_mask(gpointer user_data) {
   XueHuaScreenProtectionPlugin* self =
       XUE_HUA_SCREEN_PROTECTION_PLUGIN(user_data);
   self->focus_out_timeout_id = 0;
-  if (mask_overlay_config_is_active(&self->mask_config) &&
-      self->mask_config.protect_on_window_blur) {
-    set_mask_visible(self, TRUE, "gtk_focus_out");
+  if (should_mask_on_focus_out(self)) {
+    self->auto_mask_requested = TRUE;
+    reconcile_mask_visibility(self, "gtk_focus_out");
   }
   return G_SOURCE_REMOVE;
 }
@@ -99,8 +122,7 @@ static gboolean on_window_focus_out(GtkWidget* /*widget*/,
                                     gpointer user_data) {
   XueHuaScreenProtectionPlugin* self =
       XUE_HUA_SCREEN_PROTECTION_PLUGIN(user_data);
-  if (mask_overlay_config_is_active(&self->mask_config) &&
-      self->mask_config.protect_on_window_blur) {
+  if (should_mask_on_focus_out(self)) {
     if (self->focus_out_timeout_id == 0) {
       self->focus_out_timeout_id =
           g_timeout_add(300, delayed_focus_out_mask, self);
@@ -118,8 +140,9 @@ static gboolean on_window_focus_in(GtkWidget* /*widget*/,
     g_source_remove(self->focus_out_timeout_id);
     self->focus_out_timeout_id = 0;
   }
-  if (self->overlay.is_visible) {
-    set_mask_visible(self, FALSE, "gtk_focus_in");
+  if (self->auto_mask_requested) {
+    self->auto_mask_requested = FALSE;
+    reconcile_mask_visibility(self, "gtk_focus_in");
   }
   return FALSE;
 }
@@ -140,6 +163,11 @@ static void ensure_window_signals_connected(XueHuaScreenProtectionPlugin* self) 
       toplevel, "focus-out-event", G_CALLBACK(on_window_focus_out), self);
   self->focus_in_handler_id = g_signal_connect(
       toplevel, "focus-in-event", G_CALLBACK(on_window_focus_in), self);
+  if ((self->manual_mask_requested || self->auto_mask_requested) &&
+      !self->overlay.is_visible) {
+    gtk_privacy_overlay_set_visible(&self->overlay, effective_mask_config(self),
+                                    TRUE, "window_ready");
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -153,31 +181,15 @@ handle_set_secure_screen(gboolean enabled, gpointer user_data) {
   ensure_window_signals_connected(self);
 
   self->is_secure_screen_enabled = enabled;
-  if (enabled) {
-    if (!mask_overlay_config_is_active(&self->mask_config)) {
-      self->mask_enabled_by_secure = TRUE;
-      self->prev_mask_style = self->mask_config.style;
-      self->prev_protect_on_window_blur =
-          self->mask_config.protect_on_window_blur;
-      self->mask_config.enabled = TRUE;
-      self->mask_config.protect_on_window_blur = TRUE;
-      if (self->mask_config.style ==
-          XUE_HUA_SCREEN_PROTECTION_SCREEN_PROTECTION_MASK_STYLE_MESSAGE_NONE) {
-        self->mask_config.style =
-            XUE_HUA_SCREEN_PROTECTION_SCREEN_PROTECTION_MASK_STYLE_MESSAGE_BLUR;
-      }
-    }
-  } else if (self->mask_enabled_by_secure) {
-    self->mask_config.enabled = FALSE;
-    self->mask_config.style = self->prev_mask_style;
-    self->mask_config.protect_on_window_blur =
-        self->prev_protect_on_window_blur;
-    self->mask_enabled_by_secure = FALSE;
+  if (!should_mask_on_focus_out(self)) {
     if (self->focus_out_timeout_id != 0) {
       g_source_remove(self->focus_out_timeout_id);
       self->focus_out_timeout_id = 0;
     }
-    set_mask_visible(self, FALSE, "secure_disabled");
+    if (self->auto_mask_requested) {
+      self->auto_mask_requested = FALSE;
+      reconcile_mask_visibility(self, "secure_disabled");
+    }
   }
   return xue_hua_screen_protection_screen_protection_host_api_set_secure_screen_response_new(
       TRUE);
@@ -200,18 +212,19 @@ handle_configure_app_switcher_protection(
       XUE_HUA_SCREEN_PROTECTION_PLUGIN(user_data);
   ensure_window_signals_connected(self);
 
-  mask_overlay_config_update_from_message(&self->mask_config, config);
-  self->mask_enabled_by_secure = FALSE;
+  mask_overlay_config_update_from_message(&self->user_mask_config, config);
 
-  if (!mask_overlay_config_is_active(&self->mask_config)) {
+  if (!should_mask_on_focus_out(self)) {
     if (self->focus_out_timeout_id != 0) {
       g_source_remove(self->focus_out_timeout_id);
       self->focus_out_timeout_id = 0;
     }
-    set_mask_visible(self, FALSE, "config_disabled");
-  } else {
-    gtk_privacy_overlay_apply_styles(&self->overlay, &self->mask_config);
+    if (self->auto_mask_requested) {
+      self->auto_mask_requested = FALSE;
+      reconcile_mask_visibility(self, "config_disabled");
+    }
   }
+  gtk_privacy_overlay_apply_styles(&self->overlay, effective_mask_config(self));
   return xue_hua_screen_protection_screen_protection_host_api_configure_app_switcher_protection_response_new(
       TRUE);
 }
@@ -244,8 +257,7 @@ handle_get_protection_status(gpointer user_data) {
 
   g_autoptr(XueHuaScreenProtectionScreenProtectionStatusMessage) status =
       xue_hua_screen_protection_screen_protection_status_message_new(
-          self->is_secure_screen_enabled,
-          mask_overlay_config_is_active(&self->mask_config), FALSE,
+          self->is_secure_screen_enabled, is_effective_mask_armed(self), FALSE,
           self->overlay.is_visible, "linux");
   return xue_hua_screen_protection_screen_protection_host_api_get_protection_status_response_new(
       status);
@@ -267,8 +279,8 @@ static XueHuaScreenProtectionScreenProtectionHostApiShowPrivacyMaskResponse*
 handle_show_privacy_mask(gpointer user_data) {
   XueHuaScreenProtectionPlugin* self =
       XUE_HUA_SCREEN_PROTECTION_PLUGIN(user_data);
-  ensure_window_signals_connected(self);
-  set_mask_visible(self, TRUE, "manual");
+  self->manual_mask_requested = TRUE;
+  reconcile_mask_visibility(self, "manual");
   return xue_hua_screen_protection_screen_protection_host_api_show_privacy_mask_response_new(
       TRUE);
 }
@@ -277,8 +289,9 @@ static XueHuaScreenProtectionScreenProtectionHostApiHidePrivacyMaskResponse*
 handle_hide_privacy_mask(gpointer user_data) {
   XueHuaScreenProtectionPlugin* self =
       XUE_HUA_SCREEN_PROTECTION_PLUGIN(user_data);
-  ensure_window_signals_connected(self);
-  set_mask_visible(self, FALSE, "manual");
+  self->manual_mask_requested = FALSE;
+  self->auto_mask_requested = FALSE;
+  reconcile_mask_visibility(self, "manual");
   return xue_hua_screen_protection_screen_protection_host_api_hide_privacy_mask_response_new(
       TRUE);
 }
@@ -319,7 +332,8 @@ static void xue_hua_screen_protection_plugin_dispose(GObject* object) {
   gtk_privacy_overlay_dispose(&self->overlay);
   g_clear_object(&self->flutter_api);
   g_clear_object(&self->registrar);
-  mask_overlay_config_clear(&self->mask_config);
+  mask_overlay_config_clear(&self->user_mask_config);
+  mask_overlay_config_clear(&self->default_mask_config);
   G_OBJECT_CLASS(xue_hua_screen_protection_plugin_parent_class)
       ->dispose(object);
 }
@@ -332,11 +346,11 @@ static void xue_hua_screen_protection_plugin_class_init(
 static void xue_hua_screen_protection_plugin_init(
     XueHuaScreenProtectionPlugin* self) {
   self->is_secure_screen_enabled = FALSE;
-  self->mask_enabled_by_secure = FALSE;
-  self->prev_mask_style =
-      XUE_HUA_SCREEN_PROTECTION_SCREEN_PROTECTION_MASK_STYLE_MESSAGE_BLUR;
-  self->prev_protect_on_window_blur = TRUE;
-  mask_overlay_config_init(&self->mask_config);
+  self->manual_mask_requested = FALSE;
+  self->auto_mask_requested = FALSE;
+  mask_overlay_config_init(&self->user_mask_config);
+  mask_overlay_config_init(&self->default_mask_config);
+  self->default_mask_config.enabled = TRUE;
   gtk_privacy_overlay_init(&self->overlay, on_overlay_visibility_changed, self);
   self->tracked_window = nullptr;
   self->focus_out_handler_id = 0;

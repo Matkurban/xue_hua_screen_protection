@@ -56,11 +56,11 @@ final class WindowActivityMonitor: NSObject {
 
     @objc private func handleAppWillResignActive() {
         guard overlayController.config.isActive else { return }
-        overlayController.setVisible(true, reason: "app_will_resign_active")
+        overlayController.setAutoVisible(true, reason: "app_will_resign_active")
     }
 
     @objc private func handleAppDidBecomeActive() {
-        overlayController.setVisible(false, reason: "app_did_become_active")
+        overlayController.setAutoVisible(false, reason: "app_did_become_active")
         windowProtector.reapplyIfEnabled()
     }
 
@@ -70,7 +70,7 @@ final class WindowActivityMonitor: NSObject {
         else { return }
         let config = overlayController.config
         if config.isActive && config.protectOnWindowBlur {
-            overlayController.setVisible(true, reason: "window_resigned_key")
+            overlayController.setAutoVisible(true, reason: "window_resigned_key")
         }
     }
 
@@ -78,7 +78,7 @@ final class WindowActivityMonitor: NSObject {
         guard let window = notification.object as? NSWindow,
               window === windowProtector.primaryWindow()
         else { return }
-        overlayController.setVisible(false, reason: "window_became_key")
+        overlayController.setAutoVisible(false, reason: "window_became_key")
         windowProtector.reapplyIfEnabled()
     }
 }

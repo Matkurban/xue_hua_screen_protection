@@ -55,6 +55,12 @@ final class SystemCaptureMonitor: NSObject {
       name: UIApplication.didBecomeActiveNotification,
       object: nil
     )
+    center.addObserver(
+      self,
+      selector: #selector(handleWindowDidBecomeVisible),
+      name: UIWindow.didBecomeVisibleNotification,
+      object: nil
+    )
   }
 
   func stop() {
@@ -68,7 +74,7 @@ final class SystemCaptureMonitor: NSObject {
   }
 
   @objc private func handleCapturedDidChange() {
-    let captured = UIScreen.main.isCaptured
+    let captured = windowProtector.isAnyScreenCaptured()
     emitEvent(
       captured ? .recordingStarted : .recordingStopped,
       ["source": "UIScreen.capturedDidChangeNotification"]
@@ -78,16 +84,21 @@ final class SystemCaptureMonitor: NSObject {
   @objc private func handleWillResignActive() {
     let config = overlayController.config
     guard config.isActive && config.protectOnWindowBlur else { return }
-    overlayController.setVisible(true, reason: "will_resign_active")
+    overlayController.setAutoVisible(true, reason: "will_resign_active")
   }
 
   @objc private func handleDidEnterBackground() {
     guard overlayController.config.isActive else { return }
-    overlayController.setVisible(true, reason: "did_enter_background")
+    overlayController.setAutoVisible(true, reason: "did_enter_background")
   }
 
   @objc private func handleDidBecomeActive() {
-    overlayController.setVisible(false, reason: "did_become_active")
+    overlayController.setAutoVisible(false, reason: "did_become_active")
     windowProtector.reapplyIfEnabled()
+  }
+
+  @objc private func handleWindowDidBecomeVisible() {
+    windowProtector.reapplyIfEnabled()
+    overlayController.reattachIfNeeded()
   }
 }

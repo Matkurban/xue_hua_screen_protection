@@ -1,3 +1,28 @@
+## 1.2.1
+
+* **Dart & Widgets**:
+  * Remove duplicate Flutter-level `didChangeAppLifecycleState` privacy overlay rendering inside `ScreenProtectionScope` so app-switcher and window-blur masking exclusively display a single top-level native/DOM overlay without double-stacking; deduplicate nested `ScreenProtectionScope` recording shields and watermarks to only render on the primary (latest-triggered) onstage scope.
+  * Update `ScreenProtectionCoordinator` to enforce monotonic **last-triggered-wins** ordering between imperative `XueHuaScreenProtection.instance` calls and onstage `ScreenProtectionScope` instances, while restoring the imperative baseline once all onstage scopes exit.
+  * Dispose `TextPainter` in `ScreenProtectionWatermark` (`_WatermarkPainter.paint`) via `try / finally` to eliminate native `ui.Paragraph` / `TextPainter` memory leaks across repaints.
+  * Preserve `null` `title` and `subtitle` values in `ScreenProtectionMaskConfig.toMap()` / `fromMap()` round-trip serialization (fixing `ScreenProtectionMaskConfig.disabled()` equality) and add `clearTitle` / `clearSubtitle` options to `copyWith()`, treating both `null` and `''` as hidden text across all 6 platforms.
+* **Web**:
+  * Replace deprecated DOM `KeyboardEvent.keyCode` (`44`) check with standard `KeyboardEvent.code == 'PrintScreen'`.
+  * Strictly isolate manual `showPrivacyMask()` / `hidePrivacyMask()` state from automatic window-blur / tab-visibility masks, `PrintScreen` 800ms flash timers, and `setSecureScreen(false)` / `configureAppSwitcherProtection` updates.
+* **Android**:
+  * Remove deprecated `package` attribute from `android/src/main/AndroidManifest.xml`, remove deprecated `java.srcDirs` calls in `android/build.gradle.kts`, and align `android/build.gradle.kts` & `example/android` toolchain versions (`AGP 9.3.1`, `Kotlin 2.4.20`, `Gradle 9.6.0`) to eliminate manifest, DSL, and Flutter dependency build warnings.
+  * Preserve active Android 15+ (`API 35+`) `WindowManager` recording state across configuration changes (`onDetachedFromActivityForConfigChanges` -> `onReattachedToActivityForConfigChanges`) to prevent transient `false` drops and duplicate `recordingStarted` emissions on screen rotation; ensure `detachActivity` runs defensively on `onDetachedFromEngine`.
+  * Isolate manual `showPrivacyMask()` state from `onActivityResumed` / `onWindowFocusChanged`, re-attach active masks across configuration changes, and preserve empty `title` strings in `MaskOverlayConfig`.
+* **iOS**:
+  * Replace deprecated `UIScreen.main.isCaptured` (`iOS 16.0` deprecation) with `UIWindowScene`-aware `SecureWindowProtector.isAnyScreenCaptured()` (with `#unavailable(iOS 16.0)` fallback only on iOS 15), avoid accessing `UIApplicationDelegate.window` when `UIWindowScene`s are active, and observe `UIWindow.didBecomeVisibleNotification` for deterministic `UIScene` startup attachment.
+  * Isolate manual `showPrivacyMask()` state from `didBecomeActiveNotification` and preserve empty `title` strings in `MaskOverlayConfig`.
+* **macOS**:
+  * Register the plugin instance via `registrar.publish(instance)` in `XueHuaScreenProtectionPlugin.register(with:)` so `FlutterEngine` invokes `detachFromEngine(for:)` to release polling `Timer`s, `NSMetadataQuery`, notification observers, and overlays on engine teardown.
+  * Isolate manual `showPrivacyMask()` state from `didBecomeActiveNotification` / `didBecomeKeyNotification` and preserve empty `title` strings in `MaskOverlayConfig`.
+* **Windows**:
+  * Prevent headless `ShowPrivacyMask()` calls (before a valid `HWND` exists) from falsely reporting `isMaskCurrentlyVisible == true`, automatically attach pending masks once `HWND` becomes ready, isolate manual `ShowPrivacyMask()` from `WM_ACTIVATE`, and render empty-title overlays (with or without `[LOCKED]` indicator) cleanly in `PrivacyOverlayWindow`.
+* **Linux**:
+  * Keep focus-out privacy masking armed when `isSecureScreenEnabled` is `true` even after `configureAppSwitcherProtection` disables explicit app-switcher config, prevent headless `showPrivacyMask()` from falsely setting `is_visible = TRUE`, isolate manual `showPrivacyMask()` from `focus-in-event`, and hide empty GTK title/subtitle labels cleanly.
+
 ## 1.2.0
 
 * **Dart & Web**:

@@ -867,4 +867,86 @@ void main() {
       expect(mockPlatform.isAppSwitcherMaskActive, isFalse);
     },
   );
+
+  testWidgets(
+    'ScreenProtectionScope does not render duplicate Flutter-level mask on lifecycle inactive/paused',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ScreenProtectionScope(
+            maskConfig: ScreenProtectionMaskConfig(
+              enabled: true,
+              style: ScreenProtectionMaskStyle.blur,
+              title: 'Native Single Mask',
+            ),
+            child: Scaffold(body: Text('Protected Body')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(find.text('Native Single Mask'), findsNothing);
+      expect(find.byType(BackdropFilter), findsNothing);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      expect(find.text('Native Single Mask'), findsNothing);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'last-triggered-wins coordinates imperative calls while Scope is onstage and deduplicates nested Scopes',
+    (WidgetTester tester) async {
+      const plugin = XueHuaScreenProtection.instance;
+      mockPlatform.recordingActive = true;
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ScreenProtectionScope(
+            enableSecureScreen: true,
+            watermarkText: 'OUTER-WATERMARK',
+            maskConfig: ScreenProtectionMaskConfig(
+              enabled: true,
+              title: 'Outer Mask',
+            ),
+            child: ScreenProtectionScope(
+              enableSecureScreen: true,
+              watermarkText: 'INNER-WATERMARK',
+              maskConfig: ScreenProtectionMaskConfig(
+                enabled: true,
+                title: 'Inner Mask',
+              ),
+              child: Scaffold(body: Text('Nested Content')),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Inner (latest) scope wins and neither recording shield nor watermark double-stacks.
+      expect(mockPlatform.secureEnabled, isTrue);
+      expect(mockPlatform.maskConfig.title, 'Inner Mask');
+      expect(find.text('Screen Recording Detected'), findsOneWidget);
+      expect(find.byType(ScreenProtectionWatermark), findsOneWidget);
+
+      // Imperative calls made AFTER scopes are onstage become the latest trigger immediately.
+      await plugin.disableSecureScreen();
+      await plugin.configureAppSwitcherProtection(
+        const ScreenProtectionMaskConfig(
+          enabled: true,
+          style: ScreenProtectionMaskStyle.solidColor,
+          title: 'Imperative Latest Mask',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(mockPlatform.secureEnabled, isFalse);
+      expect(mockPlatform.maskConfig.title, 'Imperative Latest Mask');
+    },
+  );
 }

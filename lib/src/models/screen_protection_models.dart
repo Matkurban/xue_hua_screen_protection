@@ -100,8 +100,8 @@ class ScreenProtectionMaskConfig {
       'blurSigma': blurSigma,
       'backgroundColor': backgroundColor.toARGB32(),
       'textColor': textColor.toARGB32(),
-      'title': title ?? '',
-      'subtitle': subtitle ?? '',
+      'title': title,
+      'subtitle': subtitle,
       'showLockIcon': showLockIcon,
       'protectOnWindowBlur': protectOnWindowBlur,
     };
@@ -120,14 +120,21 @@ class ScreenProtectionMaskConfig {
           ? Color(bgValue)
           : const Color(0xEB0F172A),
       textColor: fgValue is int ? Color(fgValue) : const Color(0xFFFFFFFF),
-      title: map['title'] as String?,
-      subtitle: map['subtitle'] as String?,
+      title: map.containsKey('title')
+          ? map['title'] as String?
+          : 'Privacy Protected',
+      subtitle: map.containsKey('subtitle')
+          ? map['subtitle'] as String?
+          : 'Screen content is hidden to protect sensitive information.',
       showLockIcon: (map['showLockIcon'] as bool?) ?? true,
       protectOnWindowBlur: (map['protectOnWindowBlur'] as bool?) ?? true,
     );
   }
 
   /// Returns a copy of this [ScreenProtectionMaskConfig] with updated fields.
+  ///
+  /// Pass [clearTitle] or [clearSubtitle] as `true` (or pass an empty string to
+  /// [title] / [subtitle]) to hide the corresponding text on the overlay.
   ScreenProtectionMaskConfig copyWith({
     bool? enabled,
     ScreenProtectionMaskStyle? style,
@@ -136,6 +143,8 @@ class ScreenProtectionMaskConfig {
     Color? textColor,
     String? title,
     String? subtitle,
+    bool clearTitle = false,
+    bool clearSubtitle = false,
     bool? showLockIcon,
     bool? protectOnWindowBlur,
   }) {
@@ -145,8 +154,8 @@ class ScreenProtectionMaskConfig {
       blurSigma: blurSigma ?? this.blurSigma,
       backgroundColor: backgroundColor ?? this.backgroundColor,
       textColor: textColor ?? this.textColor,
-      title: title ?? this.title,
-      subtitle: subtitle ?? this.subtitle,
+      title: clearTitle ? null : (title ?? this.title),
+      subtitle: clearSubtitle ? null : (subtitle ?? this.subtitle),
       showLockIcon: showLockIcon ?? this.showLockIcon,
       protectOnWindowBlur: protectOnWindowBlur ?? this.protectOnWindowBlur,
     );

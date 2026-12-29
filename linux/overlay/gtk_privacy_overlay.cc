@@ -39,7 +39,6 @@ static gboolean on_overlay_button_press(GtkWidget* /*widget*/,
                                         GdkEventButton* /*event*/,
                                         gpointer user_data) {
   GtkPrivacyOverlay* overlay = static_cast<GtkPrivacyOverlay*>(user_data);
-  gtk_privacy_overlay_set_visible(overlay, nullptr, FALSE, "overlay_click");
   if (overlay->tracked_window != nullptr) {
     gtk_window_present(overlay->tracked_window);
   }
@@ -106,6 +105,7 @@ static void ensure_overlay_created(GtkPrivacyOverlay* overlay,
                      0);
   gtk_box_pack_start(GTK_BOX(center), overlay->mask_subtitle_label, FALSE,
                      FALSE, 0);
+  gtk_widget_show(center);
   gtk_container_add(GTK_CONTAINER(window), center);
 
   overlay->size_allocate_handler_id = g_signal_connect(
@@ -175,20 +175,26 @@ void gtk_privacy_overlay_apply_styles(GtkPrivacyOverlay* overlay,
   }
 
   if (overlay->mask_title_label != nullptr) {
+    const gboolean has_title =
+        config->title != nullptr && config->title[0] != '\0';
     g_autofree gchar* title = nullptr;
-    if (config->show_lock_icon) {
-      title = g_strdup_printf("🔒 %s",
-                              config->title != nullptr ? config->title
-                                                       : "Privacy Protected");
+    if (config->show_lock_icon && has_title) {
+      title = g_strdup_printf("🔒 %s", config->title);
+    } else if (config->show_lock_icon) {
+      title = g_strdup("🔒");
+    } else if (has_title) {
+      title = g_strdup(config->title);
     } else {
-      title = g_strdup(config->title != nullptr ? config->title
-                                                : "Privacy Protected");
+      title = g_strdup("");
     }
     gtk_label_set_text(GTK_LABEL(overlay->mask_title_label), title);
+    gtk_widget_set_visible(overlay->mask_title_label, title[0] != '\0');
   }
   if (overlay->mask_subtitle_label != nullptr) {
-    gtk_label_set_text(GTK_LABEL(overlay->mask_subtitle_label),
-                       config->subtitle != nullptr ? config->subtitle : "");
+    const gchar* subtitle =
+        config->subtitle != nullptr ? config->subtitle : "";
+    gtk_label_set_text(GTK_LABEL(overlay->mask_subtitle_label), subtitle);
+    gtk_widget_set_visible(overlay->mask_subtitle_label, subtitle[0] != '\0');
   }
 }
 
@@ -197,33 +203,39 @@ void gtk_privacy_overlay_set_visible(GtkPrivacyOverlay* overlay,
                                      gboolean visible,
                                      const gchar* reason) {
   if (overlay->is_visible == visible) {
+    if (visible && overlay->mask_overlay != nullptr && config != nullptr) {
+      gtk_privacy_overlay_apply_styles(overlay, config);
+    }
     return;
   }
 
-  ensure_overlay_created(overlay, config);
-
-  overlay->is_visible = visible;
   if (visible) {
-    if (overlay->mask_overlay != nullptr) {
-      if (config != nullptr) {
-        gtk_privacy_overlay_apply_styles(overlay, config);
-      }
-      sync_overlay_geometry(overlay);
-      gtk_window_set_keep_above(GTK_WINDOW(overlay->mask_overlay), TRUE);
-      GdkWindow* gdk_win = gtk_widget_get_window(overlay->mask_overlay);
-      if (gdk_win != nullptr) {
-        gdk_window_input_shape_combine_region(gdk_win, nullptr, 0, 0);
-      }
-      gtk_widget_show_all(overlay->mask_overlay);
+    ensure_overlay_created(overlay, config);
+    if (overlay->mask_overlay == nullptr) {
+      return;
     }
-  } else if (overlay->mask_overlay != nullptr) {
-    gtk_window_set_keep_above(GTK_WINDOW(overlay->mask_overlay), FALSE);
-    gtk_widget_hide(overlay->mask_overlay);
+    overlay->is_visible = TRUE;
+    if (config != nullptr) {
+      gtk_privacy_overlay_apply_styles(overlay, config);
+    }
+    sync_overlay_geometry(overlay);
+    gtk_window_set_keep_above(GTK_WINDOW(overlay->mask_overlay), TRUE);
     GdkWindow* gdk_win = gtk_widget_get_window(overlay->mask_overlay);
     if (gdk_win != nullptr) {
-      cairo_region_t* empty = cairo_region_create();
-      gdk_window_input_shape_combine_region(gdk_win, empty, 0, 0);
-      cairo_region_destroy(empty);
+      gdk_window_input_shape_combine_region(gdk_win, nullptr, 0, 0);
+    }
+    gtk_widget_show(overlay->mask_overlay);
+  } else {
+    overlay->is_visible = FALSE;
+    if (overlay->mask_overlay != nullptr) {
+      gtk_window_set_keep_above(GTK_WINDOW(overlay->mask_overlay), FALSE);
+      gtk_widget_hide(overlay->mask_overlay);
+      GdkWindow* gdk_win = gtk_widget_get_window(overlay->mask_overlay);
+      if (gdk_win != nullptr) {
+        cairo_region_t* empty = cairo_region_create();
+        gdk_window_input_shape_combine_region(gdk_win, empty, 0, 0);
+        cairo_region_destroy(empty);
+      }
     }
   }
 

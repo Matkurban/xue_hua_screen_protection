@@ -65,7 +65,7 @@ internal class RecordingMonitor(
         }
     }
 
-    fun detachActivity(targetActivity: Activity) {
+    fun detachActivity(targetActivity: Activity, forConfigChanges: Boolean = false) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             @Suppress("UNCHECKED_CAST")
             val consumer = screenRecordingCallbackObj as? Consumer<Int> ?: return
@@ -74,8 +74,10 @@ internal class RecordingMonitor(
             } catch (_: Throwable) {
             } finally {
                 screenRecordingCallbackObj = null
-                api35RecordingActive = false
-                reconcileRecordingState(source = "ActivityDetached", emitIfChanged = false)
+                if (!forConfigChanges) {
+                    api35RecordingActive = false
+                    reconcileRecordingState(source = "ActivityDetached", emitIfChanged = false)
+                }
             }
         }
     }

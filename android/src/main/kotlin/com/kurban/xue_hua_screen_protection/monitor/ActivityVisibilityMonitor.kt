@@ -31,13 +31,12 @@ internal class ActivityVisibilityMonitor(
         val decorView = targetActivity.window?.decorView ?: return
         val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
             val config = maskController.currentConfig
-            if (!config.isActive) {
-                return@OnWindowFocusChangeListener
-            }
-            if (!hasFocus && config.protectOnWindowBlur) {
-                maskController.setVisible(true, reason = "window_focus_lost")
-            } else if (hasFocus) {
-                maskController.setVisible(false, reason = "window_focus_gained")
+            if (!hasFocus) {
+                if (config.isActive && config.protectOnWindowBlur) {
+                    maskController.setAutoVisible(true, reason = "window_focus_lost")
+                }
+            } else {
+                maskController.setAutoVisible(false, reason = "window_focus_gained")
             }
         }
         decorView.viewTreeObserver.addOnWindowFocusChangeListener(listener)
@@ -57,13 +56,13 @@ internal class ActivityVisibilityMonitor(
 
     override fun onActivityPaused(pausedActivity: Activity) {
         if (pausedActivity === trackedActivity && maskController.currentConfig.isActive) {
-            maskController.setVisible(true, reason = "activity_paused")
+            maskController.setAutoVisible(true, reason = "activity_paused")
         }
     }
 
     override fun onActivityResumed(resumedActivity: Activity) {
         if (resumedActivity === trackedActivity) {
-            maskController.setVisible(false, reason = "activity_resumed")
+            maskController.setAutoVisible(false, reason = "activity_resumed")
         }
     }
 

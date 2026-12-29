@@ -27,7 +27,7 @@ struct MaskOverlayConfig {
       blurSigma: message.blurSigma,
       backgroundColor: colorFromARGB(message.backgroundColor),
       textColor: colorFromARGB(message.textColor),
-      title: message.title.isEmpty ? "Privacy Protected" : message.title,
+      title: message.title,
       subtitle: message.subtitle,
       showLockIcon: message.showLockIcon,
       protectOnWindowBlur: message.protectOnWindowBlur

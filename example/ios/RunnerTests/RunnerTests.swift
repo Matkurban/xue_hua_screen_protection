@@ -13,7 +13,15 @@ class RunnerTests: XCTestCase {
     XCTAssertTrue(try plugin.isSecureScreenEnabled())
 
     let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-    let window = scenes.flatMap(\.windows).first { !$0.isHidden } ?? UIApplication.shared.delegate?.window ?? nil
+    let window: UIWindow? = {
+      if let sceneWindow = scenes.flatMap(\.windows).first(where: { !$0.isHidden }) {
+        return sceneWindow
+      }
+      if scenes.isEmpty && !UIApplication.shared.supportsMultipleScenes {
+        return UIApplication.shared.delegate?.window ?? nil
+      }
+      return nil
+    }()
     if let window = window {
       let winMaskEnabled = (window.layer.value(forKey: "disableUpdateMask") as? NSNumber)?.intValue ?? 0
       XCTAssertNotEqual(winMaskEnabled, 0, "window.layer disableUpdateMask should be set when enabled")
@@ -78,5 +86,20 @@ class RunnerTests: XCTestCase {
     XCTAssertTrue(try plugin.configureAppSwitcherProtection(config: disableConfig))
     let disabledStatus = try plugin.getProtectionStatus()
     XCTAssertFalse(disabledStatus.isAppSwitcherMaskEnabled)
+
+    let emptyTitleConfig = ScreenProtectionMaskConfigMessage(
+      enabled: true,
+      style: .blur,
+      blurSigma: 20.0,
+      backgroundColor: 0xEB0F172A,
+      textColor: 0xFFFFFFFF,
+      title: "",
+      subtitle: "",
+      showLockIcon: false,
+      protectOnWindowBlur: true
+    )
+    let mapped = MaskOverlayConfig.from(message: emptyTitleConfig)
+    XCTAssertEqual(mapped.title, "")
+    XCTAssertEqual(mapped.subtitle, "")
   }
 }

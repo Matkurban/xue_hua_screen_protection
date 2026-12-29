@@ -20,6 +20,8 @@ internal class PrivacyMaskController(
 ) {
     private var activity: Activity? = null
     private var config: MaskOverlayConfig = MaskOverlayConfig()
+    private var manualMaskRequested: Boolean = false
+    private var autoMaskRequested: Boolean = false
     private var isMaskCurrentlyVisible: Boolean = false
 
     val currentConfig: MaskOverlayConfig
@@ -28,11 +30,17 @@ internal class PrivacyMaskController(
     val isVisible: Boolean
         get() = isMaskCurrentlyVisible
 
+    private val effectiveConfig: MaskOverlayConfig
+        get() = if (config.isActive) config else MaskOverlayConfig()
+
     fun attachActivity(targetActivity: Activity) {
         activity = targetActivity
+        if (manualMaskRequested || autoMaskRequested) {
+            reconcileVisibility(reason = "activity_attached")
+        }
     }
 
-    fun detachActivity(targetActivity: Activity) {
+    fun detachActivity(targetActivity: Activity, forConfigChanges: Boolean = false) {
         val decorView = targetActivity.window?.decorView as? ViewGroup
         targetActivity.runOnUiThread {
             if (decorView != null) {
@@ -44,12 +52,17 @@ internal class PrivacyMaskController(
                     decorView.removeView(existing)
                 }
             }
-            if (isMaskCurrentlyVisible) {
+            if (!forConfigChanges) {
+                autoMaskRequested = false
+                if (isMaskCurrentlyVisible) {
+                    isMaskCurrentlyVisible = false
+                    eventDispatcher.emitEvent(
+                        ScreenProtectionEventTypeMessage.MASK_HIDDEN,
+                        mapOf("reason" to "detach")
+                    )
+                }
+            } else {
                 isMaskCurrentlyVisible = false
-                eventDispatcher.emitEvent(
-                    ScreenProtectionEventTypeMessage.MASK_HIDDEN,
-                    mapOf("reason" to "detach")
-                )
             }
         }
         if (activity === targetActivity) {
@@ -60,8 +73,13 @@ internal class PrivacyMaskController(
     fun updateConfig(newConfig: MaskOverlayConfig) {
         config = newConfig
         if (!config.isActive) {
-            setVisible(false, reason = "config_disabled")
-            removeCachedOverlayView()
+            autoMaskRequested = false
+            reconcileVisibility(reason = "config_disabled")
+            if (!manualMaskRequested) {
+                removeCachedOverlayView()
+            } else if (isMaskCurrentlyVisible) {
+                refreshVisibleMaskView()
+            }
         } else if (isMaskCurrentlyVisible) {
             refreshVisibleMaskView()
         } else {
@@ -69,17 +87,38 @@ internal class PrivacyMaskController(
         }
     }
 
-    fun setVisible(visible: Boolean, reason: String) {
-        val currentActivity = activity ?: return
+    fun setManualVisible(visible: Boolean) {
+        manualMaskRequested = visible
+        if (!visible) {
+            autoMaskRequested = false
+        }
+        reconcileVisibility(reason = "manual")
+    }
+
+    fun setAutoVisible(visible: Boolean, reason: String) {
+        autoMaskRequested = visible
+        reconcileVisibility(reason = reason)
+    }
+
+    private fun reconcileVisibility(reason: String) {
+        val shouldShow = manualMaskRequested || autoMaskRequested
+        val currentActivity = activity
+        if (currentActivity == null) {
+            if (!shouldShow) {
+                isMaskCurrentlyVisible = false
+            }
+            return
+        }
         currentActivity.runOnUiThread {
             val decorView = currentActivity.window?.decorView as? ViewGroup ?: return@runOnUiThread
             val contentView = decorView.findViewById<View>(android.R.id.content)
+            val renderConfig = effectiveConfig
 
-            if (visible) {
-                applyBlurEffect(contentView)
+            if (shouldShow) {
+                applyBlurEffect(contentView, renderConfig)
                 var overlay = decorView.findViewWithTag<View>(MASK_VIEW_TAG)
                 if (overlay == null) {
-                    overlay = viewFactory.build(currentActivity, config, MASK_VIEW_TAG)
+                    overlay = viewFactory.build(currentActivity, renderConfig, MASK_VIEW_TAG)
                     decorView.addView(
                         overlay,
                         FrameLayout.LayoutParams(
@@ -125,12 +164,9 @@ internal class PrivacyMaskController(
                 decorView.removeView(existing)
             }
             if (isMaskCurrentlyVisible) {
-                if (config.style == ScreenProtectionMaskStyleMessage.BLUR && config.blurSigma > 0f) {
-                    applyBlurEffect(contentView)
-                } else {
-                    clearBlurEffect(contentView)
-                }
-                val rebuilt = viewFactory.build(currentActivity, config, MASK_VIEW_TAG)
+                val renderConfig = effectiveConfig
+                applyBlurEffect(contentView, renderConfig)
+                val rebuilt = viewFactory.build(currentActivity, renderConfig, MASK_VIEW_TAG)
                 decorView.addView(
                     rebuilt,
                     FrameLayout.LayoutParams(
@@ -154,13 +190,13 @@ internal class PrivacyMaskController(
         }
     }
 
-    private fun applyBlurEffect(contentView: View?) {
+    private fun applyBlurEffect(contentView: View?, renderConfig: MaskOverlayConfig) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (config.style == ScreenProtectionMaskStyleMessage.BLUR && config.blurSigma > 0f) {
+            if (renderConfig.style == ScreenProtectionMaskStyleMessage.BLUR && renderConfig.blurSigma > 0f) {
                 contentView?.setRenderEffect(
                     RenderEffect.createBlurEffect(
-                        config.blurSigma,
-                        config.blurSigma,
+                        renderConfig.blurSigma,
+                        renderConfig.blurSigma,
                         Shader.TileMode.CLAMP
                     )
                 )

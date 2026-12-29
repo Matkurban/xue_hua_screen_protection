@@ -32,6 +32,7 @@ public class XueHuaScreenProtectionPlugin: NSObject, FlutterPlugin, ScreenProtec
         let instance = XueHuaScreenProtectionPlugin()
         instance.windowProtector.attach(registrar: registrar)
         instance.flutterApi = ScreenProtectionFlutterApi(binaryMessenger: registrar.messenger)
+        registrar.publish(instance)
         ScreenProtectionHostApiSetup.setUp(binaryMessenger: registrar.messenger, api: instance)
         instance.windowActivityMonitor.start()
         instance.screenshotMonitor.start()
@@ -107,12 +108,12 @@ public class XueHuaScreenProtectionPlugin: NSObject, FlutterPlugin, ScreenProtec
     }
 
     func showPrivacyMask() throws -> Bool {
-        overlayController.setVisible(true, reason: "manual")
+        overlayController.setManualVisible(true)
         return true
     }
 
     func hidePrivacyMask() throws -> Bool {
-        overlayController.setVisible(false, reason: "manual")
+        overlayController.setManualVisible(false)
         return true
     }
 

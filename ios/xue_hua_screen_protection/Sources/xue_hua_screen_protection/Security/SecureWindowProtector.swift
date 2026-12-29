@@ -19,12 +19,27 @@ final class SecureWindowProtector {
         }
       }
     }
-    if let delegateWindow = UIApplication.shared.delegate?.window ?? nil {
+    if scenes.isEmpty, !UIApplication.shared.supportsMultipleScenes,
+       let delegateWindow = UIApplication.shared.delegate?.window ?? nil {
       if !windows.contains(where: { $0 === delegateWindow }) {
         windows.append(delegateWindow)
       }
     }
     return windows
+  }
+
+  func isAnyScreenCaptured() -> Bool {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    if !scenes.isEmpty {
+      return scenes.contains { $0.screen.isCaptured }
+    }
+    if let windowScreen = activeKeyWindow()?.windowScene?.screen {
+      return windowScreen.isCaptured
+    }
+    if #unavailable(iOS 16.0) {
+      return UIScreen.main.isCaptured
+    }
+    return false
   }
 
   func activeKeyWindow() -> UIWindow? {

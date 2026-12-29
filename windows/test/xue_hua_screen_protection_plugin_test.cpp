@@ -30,5 +30,27 @@ TEST(XueHuaScreenProtectionPlugin, SetAndQuerySecureScreenViaPigeonHostApi) {
   EXPECT_FALSE(caps.value().supports_native_blur_effect());
 }
 
+TEST(XueHuaScreenProtectionPlugin,
+     HeadlessShowMaskDoesNotFalselyReportVisibleAndPreservesEmptyTitle) {
+  XueHuaScreenProtectionPlugin plugin;
+
+  ErrorOr<bool> shown = plugin.ShowPrivacyMask();
+  ASSERT_FALSE(shown.has_error());
+  EXPECT_TRUE(shown.value());
+
+  ErrorOr<ScreenProtectionStatusMessage> status = plugin.GetProtectionStatus();
+  ASSERT_FALSE(status.has_error());
+  EXPECT_FALSE(status.value().is_mask_currently_visible());
+
+  ScreenProtectionMaskConfigMessage empty_title_msg(
+      true, ScreenProtectionMaskStyleMessage::kSolidColor, 0.0, 0xFF000000,
+      0xFFFFFFFF, "", "", false, true);
+  MaskOverlayConfig cfg;
+  cfg.UpdateFrom(empty_title_msg);
+  EXPECT_TRUE(cfg.IsActive());
+  EXPECT_EQ(cfg.title, "");
+  EXPECT_EQ(cfg.EffectiveConfig().title, "");
+}
+
 }  // namespace test
 }  // namespace xue_hua_screen_protection

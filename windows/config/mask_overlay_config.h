@@ -24,13 +24,17 @@ struct MaskOverlayConfig {
     return enabled && style != ScreenProtectionMaskStyleMessage::kNone;
   }
 
+  MaskOverlayConfig EffectiveConfig() const {
+    return IsActive() ? *this : MaskOverlayConfig{};
+  }
+
   void UpdateFrom(const ScreenProtectionMaskConfigMessage &config) {
     enabled = config.enabled();
     style = config.style();
     (void)config.blur_sigma();
     background_color = static_cast<uint32_t>(config.background_color());
     text_color = static_cast<uint32_t>(config.text_color());
-    title = config.title().empty() ? "Privacy Protected" : config.title();
+    title = config.title();
     subtitle = config.subtitle();
     show_lock_icon = config.show_lock_icon();
     protect_on_window_blur = config.protect_on_window_blur();

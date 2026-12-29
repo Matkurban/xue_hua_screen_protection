@@ -66,14 +66,14 @@ public class XueHuaScreenProtectionPlugin: NSObject, FlutterPlugin, ScreenProtec
   }
 
   func isScreenBeingRecorded() throws -> Bool {
-    return UIScreen.main.isCaptured
+    return windowProtector.isAnyScreenCaptured()
   }
 
   func getProtectionStatus() throws -> ScreenProtectionStatusMessage {
     return ScreenProtectionStatusMessage(
       isSecureScreenEnabled: windowProtector.isSecureScreenEnabled,
       isAppSwitcherMaskEnabled: overlayController.config.isActive,
-      isScreenBeingRecorded: UIScreen.main.isCaptured,
+      isScreenBeingRecorded: windowProtector.isAnyScreenCaptured(),
       isMaskCurrentlyVisible: overlayController.isVisible,
       platform: "ios"
     )
@@ -97,12 +97,12 @@ public class XueHuaScreenProtectionPlugin: NSObject, FlutterPlugin, ScreenProtec
   }
 
   func showPrivacyMask() throws -> Bool {
-    overlayController.setVisible(true, reason: "manual")
+    overlayController.setManualVisible(true)
     return true
   }
 
   func hidePrivacyMask() throws -> Bool {
-    overlayController.setVisible(false, reason: "manual")
+    overlayController.setManualVisible(false)
     return true
   }
 
@@ -113,7 +113,7 @@ public class XueHuaScreenProtectionPlugin: NSObject, FlutterPlugin, ScreenProtec
       type: type,
       timestamp: Int64(Date().timeIntervalSince1970 * 1000),
       platform: "ios",
-      isCaptured: UIScreen.main.isCaptured,
+      isCaptured: windowProtector.isAnyScreenCaptured(),
       metadata: metadata
     )
     DispatchQueue.main.async { [weak self] in

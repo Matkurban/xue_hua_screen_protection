@@ -16,7 +16,7 @@ class PrivacyOverlayWindow {
   PrivacyOverlayWindow &operator=(const PrivacyOverlayWindow &) = delete;
 
   void UpdateConfig(const MaskOverlayConfig &config);
-  void Show(HWND parent_hwnd);
+  bool Show(HWND parent_hwnd);
   void Hide();
   void UpdateLayout(HWND parent_hwnd);
   void Destroy();

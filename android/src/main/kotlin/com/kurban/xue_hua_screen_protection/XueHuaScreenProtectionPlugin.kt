@@ -46,6 +46,7 @@ class XueHuaScreenProtectionPlugin :
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        detachActivity(forConfigChanges = false)
         recordingMonitor.stop()
         screenshotMonitor.stop()
         ScreenProtectionHostApi.setUp(binding.binaryMessenger, null)
@@ -119,12 +120,12 @@ class XueHuaScreenProtectionPlugin :
     }
 
     override fun showPrivacyMask(): Boolean {
-        maskController.setVisible(true, reason = "manual")
+        maskController.setManualVisible(true)
         return true
     }
 
     override fun hidePrivacyMask(): Boolean {
-        maskController.setVisible(false, reason = "manual")
+        maskController.setManualVisible(false)
         return true
     }
 
@@ -137,7 +138,7 @@ class XueHuaScreenProtectionPlugin :
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
-        detachActivity()
+        detachActivity(forConfigChanges = true)
     }
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
@@ -145,7 +146,7 @@ class XueHuaScreenProtectionPlugin :
     }
 
     override fun onDetachedFromActivity() {
-        detachActivity()
+        detachActivity(forConfigChanges = false)
     }
 
     private fun attachActivity(newActivity: Activity) {
@@ -159,12 +160,12 @@ class XueHuaScreenProtectionPlugin :
         recordingMonitor.attachActivity(newActivity)
     }
 
-    private fun detachActivity() {
+    private fun detachActivity(forConfigChanges: Boolean) {
         val current = activity ?: return
         screenshotMonitor.detachActivity(current)
-        recordingMonitor.detachActivity(current)
+        recordingMonitor.detachActivity(current, forConfigChanges = forConfigChanges)
         visibilityMonitor.detachActivity()
-        maskController.detachActivity(current)
+        maskController.detachActivity(current, forConfigChanges = forConfigChanges)
         activity = null
     }
 

@@ -128,36 +128,41 @@ class _WatermarkPainter extends CustomPainter {
       text: TextSpan(text: fullLabel, style: textStyle),
       textAlign: TextAlign.center,
       textDirection: TextDirection.ltr,
-    )..layout();
-
-    final stepX = math.max(horizontalSpacing, painter.width + 48.0);
-    final stepY = math.max(verticalSpacing, painter.height + 40.0);
-
-    canvas.save();
-    canvas.clipRect(Offset.zero & size);
-
-    final diagonal = math.sqrt(
-      size.width * size.width + size.height * size.height,
     );
-    final center = Offset(size.width / 2.0, size.height / 2.0);
+    try {
+      painter.layout();
 
-    canvas.translate(center.dx, center.dy);
-    canvas.rotate(angleRadians);
+      final stepX = math.max(horizontalSpacing, painter.width + 48.0);
+      final stepY = math.max(verticalSpacing, painter.height + 40.0);
 
-    final halfSpan = diagonal / 2.0 + stepX;
-    int rowIndex = 0;
-    for (double y = -halfSpan; y <= halfSpan; y += stepY) {
-      final rowOffset = (rowIndex.isOdd) ? stepX / 2.0 : 0.0;
-      for (double x = -halfSpan + rowOffset; x <= halfSpan; x += stepX) {
-        painter.paint(
-          canvas,
-          Offset(x - painter.width / 2.0, y - painter.height / 2.0),
-        );
+      canvas.save();
+      canvas.clipRect(Offset.zero & size);
+
+      final diagonal = math.sqrt(
+        size.width * size.width + size.height * size.height,
+      );
+      final center = Offset(size.width / 2.0, size.height / 2.0);
+
+      canvas.translate(center.dx, center.dy);
+      canvas.rotate(angleRadians);
+
+      final halfSpan = diagonal / 2.0 + stepX;
+      int rowIndex = 0;
+      for (double y = -halfSpan; y <= halfSpan; y += stepY) {
+        final rowOffset = (rowIndex.isOdd) ? stepX / 2.0 : 0.0;
+        for (double x = -halfSpan + rowOffset; x <= halfSpan; x += stepX) {
+          painter.paint(
+            canvas,
+            Offset(x - painter.width / 2.0, y - painter.height / 2.0),
+          );
+        }
+        rowIndex++;
       }
-      rowIndex++;
-    }
 
-    canvas.restore();
+      canvas.restore();
+    } finally {
+      painter.dispose();
+    }
   }
 
   @override

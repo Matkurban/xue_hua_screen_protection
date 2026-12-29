@@ -46,7 +46,7 @@ class XueHuaScreenProtectionPlugin : public flutter::Plugin,
  private:
   HWND GetMainWindowHandle() const;
   void EnsureClipboardListenerRegistered(HWND hwnd);
-  void SetPrivacyMaskVisible(bool visible, const std::string &reason);
+  void ReconcilePrivacyMask(const std::string &reason);
   void EmitEvent(ScreenProtectionEventTypeMessage type,
                  const flutter::EncodableMap &metadata = {});
 
@@ -64,6 +64,8 @@ class XueHuaScreenProtectionPlugin : public flutter::Plugin,
   PrivacyOverlayWindow privacy_overlay_window_;
   MaskOverlayConfig mask_config_;
 
+  bool manual_mask_requested_ = false;
+  bool auto_mask_requested_ = false;
   bool is_mask_currently_visible_ = false;
   ULONGLONG last_screenshot_tick_ = 0;
 };

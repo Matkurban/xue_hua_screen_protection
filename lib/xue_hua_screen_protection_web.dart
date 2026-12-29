@@ -40,6 +40,9 @@ class XueHuaScreenProtectionWeb implements ScreenProtectionBackend {
 
   bool _isSecureScreenEnabled = false;
   bool _isMaskVisible = false;
+  bool _isManualMaskRequested = false;
+  bool _isAutoMaskRequested = false;
+  bool _isFlashMaskRequested = false;
   Timer? _screenshotFlashTimer;
   DateTime? _lastScreenshotEventAt;
   ScreenProtectionMaskConfig _maskConfig =
@@ -67,7 +70,8 @@ class XueHuaScreenProtectionWeb implements ScreenProtectionBackend {
       'blur',
       ((web.Event _) {
         if (_shouldShowMaskOnBlur()) {
-          _setMaskDomVisible(true, reason: 'window_blur');
+          _isAutoMaskRequested = true;
+          _reconcileMaskDomVisibility(reason: 'window_blur');
         }
       }).toJS,
     );
@@ -76,7 +80,8 @@ class XueHuaScreenProtectionWeb implements ScreenProtectionBackend {
       'focus',
       ((web.Event _) {
         if (!web.document.hidden) {
-          _setMaskDomVisible(false, reason: 'window_focus');
+          _isAutoMaskRequested = false;
+          _reconcileMaskDomVisibility(reason: 'window_focus');
         }
       }).toJS,
     );
@@ -125,15 +130,31 @@ class XueHuaScreenProtectionWeb implements ScreenProtectionBackend {
         (_isSecureScreenEnabled && _webConfig.blurOnVisibilityChange);
   }
 
-  void _handleVisibilityOrFocusChange() {
-    if (!_isMaskConfigActive &&
-        !(_isSecureScreenEnabled && _webConfig.blurOnVisibilityChange)) {
-      return;
+  bool _shouldAutoHoldMaskNow() {
+    final canAutoMaskOnHidden =
+        _isMaskConfigActive ||
+        (_isSecureScreenEnabled && _webConfig.blurOnVisibilityChange);
+    if (web.document.hidden && canAutoMaskOnHidden) {
+      return true;
     }
+    if (!web.document.hasFocus() && _shouldShowMaskOnBlur()) {
+      return true;
+    }
+    return false;
+  }
+
+  void _handleVisibilityOrFocusChange() {
+    final canAutoMaskOnHidden =
+        _isMaskConfigActive ||
+        (_isSecureScreenEnabled && _webConfig.blurOnVisibilityChange);
     if (web.document.hidden) {
-      _setMaskDomVisible(true, reason: 'visibility_hidden');
+      if (canAutoMaskOnHidden) {
+        _isAutoMaskRequested = true;
+        _reconcileMaskDomVisibility(reason: 'visibility_hidden');
+      }
     } else if (web.document.hasFocus()) {
-      _setMaskDomVisible(false, reason: 'visibility_visible');
+      _isAutoMaskRequested = false;
+      _reconcileMaskDomVisibility(reason: 'visibility_visible');
     }
   }
 
@@ -143,7 +164,7 @@ class XueHuaScreenProtectionWeb implements ScreenProtectionBackend {
     final ctrlOrMeta = event.ctrlKey || event.metaKey;
 
     // Detect PrintScreen or macOS screenshot shortcuts (Cmd+Shift+3/4/5)
-    final isPrintScreen = key == 'PrintScreen' || event.keyCode == 44;
+    final isPrintScreen = key == 'PrintScreen' || event.code == 'PrintScreen';
     final isMacScreenshot =
         event.metaKey &&
         event.shiftKey &&
@@ -153,13 +174,18 @@ class XueHuaScreenProtectionWeb implements ScreenProtectionBackend {
       if (_isSecureScreenEnabled && _webConfig.interceptCaptureShortcuts) {
         event.preventDefault();
         event.stopPropagation();
-        // Temporarily flash the privacy mask to obscure rapid clipboard grabs.
-        _setMaskDomVisible(true, reason: 'screenshot_key');
+        // Temporarily flash the privacy mask to obscure rapid clipboard grabs
+        // without dismissing any manually requested privacy mask.
+        _screenshotFlashTimer?.cancel();
+        _isFlashMaskRequested = true;
+        _reconcileMaskDomVisibility(reason: 'screenshot_key');
         _screenshotFlashTimer = Timer(const Duration(milliseconds: 800), () {
           _screenshotFlashTimer = null;
+          _isFlashMaskRequested = false;
           if (!web.document.hidden && web.document.hasFocus()) {
-            _setMaskDomVisible(false, reason: 'screenshot_key_timeout');
+            _isAutoMaskRequested = false;
           }
+          _reconcileMaskDomVisibility(reason: 'screenshot_key_timeout');
         });
       }
       final now = DateTime.now();
@@ -246,24 +272,34 @@ body, flt-glass-pane, flutter-view {
     styleElement.textContent = buffer.toString();
   }
 
-  void _setMaskDomVisible(bool visible, {String reason = 'manual'}) {
-    _screenshotFlashTimer?.cancel();
-    _screenshotFlashTimer = null;
-    if (_isMaskVisible == visible) {
-      if (visible) {
-        _renderMaskOverlayElement();
-      }
-      return;
-    }
-    _isMaskVisible = visible;
+  void _reconcileMaskDomVisibility({
+    String reason = 'manual',
+    bool forceRender = false,
+  }) {
+    final shouldBeVisible =
+        _isManualMaskRequested || _isAutoMaskRequested || _isFlashMaskRequested;
 
-    if (visible) {
+    if (shouldBeVisible) {
+      if (web.document.body == null) {
+        return;
+      }
+      if (_isMaskVisible) {
+        if (forceRender) {
+          _renderMaskOverlayElement();
+        }
+        return;
+      }
+      _isMaskVisible = true;
       _renderMaskOverlayElement();
       _emitEvent(
         ScreenProtectionEventType.maskShown,
         metadata: <String, dynamic>{'reason': reason},
       );
     } else {
+      if (!_isMaskVisible) {
+        return;
+      }
+      _isMaskVisible = false;
       final existing = web.document.getElementById(_maskElementId);
       existing?.remove();
       _emitEvent(
@@ -322,10 +358,8 @@ user-select: none;
 pointer-events: all;
 ''';
 
-    final title = effectiveConfig.title ?? 'Privacy Protected';
-    final subtitle =
-        effectiveConfig.subtitle ??
-        'Screen content is hidden to protect sensitive information.';
+    final title = effectiveConfig.title ?? '';
+    final subtitle = effectiveConfig.subtitle ?? '';
 
     // Clear children safely and construct DOM elements without innerHTML injection
     while (overlay.firstChild != null) {
@@ -394,8 +428,9 @@ font-size: 30px;
   Future<bool> setSecureScreen(bool enabled) async {
     _isSecureScreenEnabled = enabled;
     _syncDomStyles();
-    if (!enabled && !_isMaskConfigActive && _isMaskVisible) {
-      _setMaskDomVisible(false, reason: 'secure_screen_disabled');
+    if (_isAutoMaskRequested && !_shouldAutoHoldMaskNow()) {
+      _isAutoMaskRequested = false;
+      _reconcileMaskDomVisibility(reason: 'secure_screen_disabled');
     }
     return true;
   }
@@ -408,10 +443,9 @@ font-size: 30px;
     ScreenProtectionMaskConfig config,
   ) async {
     _maskConfig = config;
-    if (!_isMaskConfigActive) {
-      if (_isMaskVisible && !_isSecureScreenEnabled) {
-        _setMaskDomVisible(false, reason: 'mask_disabled');
-      }
+    if (_isAutoMaskRequested && !_shouldAutoHoldMaskNow()) {
+      _isAutoMaskRequested = false;
+      _reconcileMaskDomVisibility(reason: 'mask_disabled');
     } else if (_isMaskVisible) {
       _renderMaskOverlayElement();
     }
@@ -422,6 +456,10 @@ font-size: 30px;
   Future<bool> configureWebProtection(WebProtectionConfig config) async {
     _webConfig = config;
     _syncDomStyles();
+    if (_isAutoMaskRequested && !_shouldAutoHoldMaskNow()) {
+      _isAutoMaskRequested = false;
+      _reconcileMaskDomVisibility(reason: 'web_config_updated');
+    }
     return true;
   }
 
@@ -461,13 +499,21 @@ font-size: 30px;
 
   @override
   Future<bool> showPrivacyMask() async {
-    _setMaskDomVisible(true, reason: 'manual');
+    _isManualMaskRequested = true;
+    _reconcileMaskDomVisibility(reason: 'manual', forceRender: true);
     return true;
   }
 
   @override
   Future<bool> hidePrivacyMask() async {
-    _setMaskDomVisible(false, reason: 'manual');
+    _screenshotFlashTimer?.cancel();
+    _screenshotFlashTimer = null;
+    _isFlashMaskRequested = false;
+    _isManualMaskRequested = false;
+    if (!_shouldAutoHoldMaskNow()) {
+      _isAutoMaskRequested = false;
+    }
+    _reconcileMaskDomVisibility(reason: 'manual');
     return true;
   }
 

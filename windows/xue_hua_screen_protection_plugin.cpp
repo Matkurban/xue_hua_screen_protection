@@ -83,17 +83,23 @@ std::optional<LRESULT> XueHuaScreenProtectionPlugin::HandleWindowProc(
     HWND hwnd, UINT message, WPARAM wparam, LPARAM /*lparam*/) {
   EnsureClipboardListenerRegistered(hwnd);
   display_affinity_controller_.EnsureApplied(hwnd);
+  if ((manual_mask_requested_ || auto_mask_requested_) &&
+      !is_mask_currently_visible_) {
+    ReconcilePrivacyMask("window_ready");
+  }
 
   switch (message) {
     case WM_ACTIVATE: {
       WORD state = LOWORD(wparam);
       if (state == WA_INACTIVE) {
         if (mask_config_.IsActive() && mask_config_.protect_on_window_blur) {
-          SetPrivacyMaskVisible(true, "window_deactivated");
+          auto_mask_requested_ = true;
+          ReconcilePrivacyMask("window_deactivated");
         }
       } else {
-        if (is_mask_currently_visible_) {
-          SetPrivacyMaskVisible(false, "window_activated");
+        if (auto_mask_requested_) {
+          auto_mask_requested_ = false;
+          ReconcilePrivacyMask("window_activated");
         }
       }
       break;
@@ -136,11 +142,15 @@ std::optional<LRESULT> XueHuaScreenProtectionPlugin::HandleWindowProc(
   return std::nullopt;
 }
 
-void XueHuaScreenProtectionPlugin::SetPrivacyMaskVisible(
-    bool visible, const std::string &reason) {
-  HWND parent_hwnd = GetMainWindowHandle();
-  if (visible) {
-    privacy_overlay_window_.Show(parent_hwnd);
+void XueHuaScreenProtectionPlugin::ReconcilePrivacyMask(
+    const std::string &reason) {
+  const bool should_show = manual_mask_requested_ || auto_mask_requested_;
+  privacy_overlay_window_.UpdateConfig(mask_config_.EffectiveConfig());
+  if (should_show) {
+    HWND parent_hwnd = GetMainWindowHandle();
+    if (!privacy_overlay_window_.Show(parent_hwnd)) {
+      return;
+    }
     if (!is_mask_currently_visible_) {
       is_mask_currently_visible_ = true;
       EmitEvent(ScreenProtectionEventTypeMessage::kMaskShown,
@@ -187,10 +197,11 @@ ErrorOr<bool> XueHuaScreenProtectionPlugin::IsSecureScreenEnabled() {
 ErrorOr<bool> XueHuaScreenProtectionPlugin::ConfigureAppSwitcherProtection(
     const ScreenProtectionMaskConfigMessage &config) {
   mask_config_.UpdateFrom(config);
-  privacy_overlay_window_.UpdateConfig(mask_config_);
+  privacy_overlay_window_.UpdateConfig(mask_config_.EffectiveConfig());
 
   if (!mask_config_.IsActive()) {
-    SetPrivacyMaskVisible(false, "config_disabled");
+    auto_mask_requested_ = false;
+    ReconcilePrivacyMask("config_disabled");
   } else if (is_mask_currently_visible_) {
     HWND hwnd = GetMainWindowHandle();
     if (hwnd != nullptr) {
@@ -231,12 +242,15 @@ XueHuaScreenProtectionPlugin::GetCapabilities() {
 }
 
 ErrorOr<bool> XueHuaScreenProtectionPlugin::ShowPrivacyMask() {
-  SetPrivacyMaskVisible(true, "manual");
+  manual_mask_requested_ = true;
+  ReconcilePrivacyMask("manual");
   return true;
 }
 
 ErrorOr<bool> XueHuaScreenProtectionPlugin::HidePrivacyMask() {
-  SetPrivacyMaskVisible(false, "manual");
+  manual_mask_requested_ = false;
+  auto_mask_requested_ = false;
+  ReconcilePrivacyMask("manual");
   return true;
 }
 

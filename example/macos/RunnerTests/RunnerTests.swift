@@ -62,5 +62,20 @@ class RunnerTests: XCTestCase {
     XCTAssertTrue(try plugin.configureAppSwitcherProtection(config: disableConfig))
     let disabledStatus = try plugin.getProtectionStatus()
     XCTAssertFalse(disabledStatus.isAppSwitcherMaskEnabled)
+
+    let emptyTitleConfig = ScreenProtectionMaskConfigMessage(
+      enabled: true,
+      style: .blur,
+      blurSigma: 20.0,
+      backgroundColor: 0xEB0F172A,
+      textColor: 0xFFFFFFFF,
+      title: "",
+      subtitle: "",
+      showLockIcon: false,
+      protectOnWindowBlur: true
+    )
+    let mapped = MaskOverlayConfig.from(message: emptyTitleConfig)
+    XCTAssertEqual(mapped.title, "")
+    XCTAssertEqual(mapped.subtitle, "")
   }
 }

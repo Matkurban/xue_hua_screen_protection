@@ -50,8 +50,7 @@ void mask_overlay_config_update_from_message(
       xue_hua_screen_protection_screen_protection_mask_config_message_get_title(
           message);
   g_free(config->title);
-  config->title = g_strdup(
-      (title != nullptr && title[0] != '\0') ? title : "Privacy Protected");
+  config->title = g_strdup(title != nullptr ? title : "");
 
   const gchar* subtitle =
       xue_hua_screen_protection_screen_protection_mask_config_message_get_subtitle(

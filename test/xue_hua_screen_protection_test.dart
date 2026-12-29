@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xue_hua_screen_protection/src/pigeon/pigeon_screen_protection_backend.dart';
@@ -213,6 +214,75 @@ void main() {
 
       expect(find.text('Secret Document'), findsOneWidget);
       expect(fakeBackend.secureEnabled, isTrue);
+    },
+  );
+
+  test('ScreenProtectionMaskConfig preserves null title/subtitle across toMap/fromMap and copyWith', () {
+    const disabled = ScreenProtectionMaskConfig.disabled();
+    expect(disabled.title, isNull);
+    expect(disabled.subtitle, isNull);
+    expect(
+      ScreenProtectionMaskConfig.fromMap(disabled.toMap()),
+      equals(disabled),
+    );
+
+    const nullTexts = ScreenProtectionMaskConfig(
+      enabled: true,
+      title: null,
+      subtitle: null,
+    );
+    expect(
+      ScreenProtectionMaskConfig.fromMap(nullTexts.toMap()),
+      equals(nullTexts),
+    );
+
+    const withTexts = ScreenProtectionMaskConfig(
+      title: 'Custom',
+      subtitle: 'Sub',
+    );
+    final cleared = withTexts.copyWith(clearTitle: true, clearSubtitle: true);
+    expect(cleared.title, isNull);
+    expect(cleared.subtitle, isNull);
+  });
+
+  testWidgets(
+    'ScreenProtectionWatermark disposes TextPainter on every paint pass without leaking',
+    (WidgetTester tester) async {
+      final livePainters = <TextPainter>{};
+      var createdWatermarkPainters = 0;
+      void listener(ObjectEvent event) {
+        final obj = event.object;
+        if (obj is TextPainter) {
+          if (event is ObjectCreated) {
+            livePainters.add(obj);
+          } else if (event is ObjectDisposed) {
+            livePainters.remove(obj);
+          }
+        }
+      }
+
+      FlutterMemoryAllocations.instance.addListener(listener);
+      addTearDown(() {
+        FlutterMemoryAllocations.instance.removeListener(listener);
+      });
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          debugShowCheckedModeBanner: false,
+          home: ScreenProtectionWatermark(
+            text: 'LEAK-CHECK',
+            subText: 'DISPOSE-VERIFY',
+            child: SizedBox(width: 300, height: 300),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      createdWatermarkPainters = livePainters
+          .where((p) => (p.text?.toPlainText() ?? '').contains('LEAK-CHECK'))
+          .length;
+      expect(createdWatermarkPainters, 0);
+      expect(livePainters, isEmpty);
     },
   );
 }

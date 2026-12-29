@@ -9,7 +9,11 @@ import 'screen_protection_coordinator.dart';
 /// A declarative lifecycle widget that automatically enables screen protection
 /// while visible onstage and restores previous settings when covered, moved
 /// offstage, or disposed. Also optionally renders an in-app shield during
-/// active screen recording or background transitions.
+/// active screen recording.
+///
+/// App-switcher and window-blur privacy masking are delegated exclusively to
+/// the single top-level native/DOM overlay configured via [maskConfig], so
+/// Flutter and native overlays never double-stack.
 class ScreenProtectionScope extends StatefulWidget {
   /// Creates a [ScreenProtectionScope].
   const ScreenProtectionScope({
@@ -69,9 +73,9 @@ class _ScreenProtectionScopeState extends State<ScreenProtectionScope>
   StreamSubscription<ScreenProtectionEvent>? _eventSubscription;
   bool _isRecording = false;
   bool _hasInitializedRecordingState = false;
-  bool _isLifecycleInactive = false;
   bool _isActiveInTree = false;
   bool _isOnstage = false;
+  bool _isPrimaryOnstage = true;
 
   @override
   BuildContext get scopeContext => context;
@@ -89,6 +93,9 @@ class _ScreenProtectionScopeState extends State<ScreenProtectionScope>
   bool get isOnstage => _isOnstage;
 
   @override
+  bool get isPrimaryOnstage => _isPrimaryOnstage;
+
+  @override
   void initState() {
     super.initState();
     _isActiveInTree = true;
@@ -101,7 +108,7 @@ class _ScreenProtectionScopeState extends State<ScreenProtectionScope>
   void activate() {
     super.activate();
     _isActiveInTree = true;
-    _coordinator.notifyScopeChanged(this);
+    _coordinator.notifyScopeChanged(this, isTriggerUpdate: true);
   }
 
   @override
@@ -116,12 +123,7 @@ class _ScreenProtectionScopeState extends State<ScreenProtectionScope>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.enableSecureScreen != widget.enableSecureScreen ||
         oldWidget.maskConfig != widget.maskConfig) {
-      _coordinator.notifyScopeChanged(this);
-    }
-    if ((!widget.maskConfig.enabled ||
-            widget.maskConfig.style == ScreenProtectionMaskStyle.none) &&
-        _isLifecycleInactive) {
-      _isLifecycleInactive = false;
+      _coordinator.notifyScopeChanged(this, isTriggerUpdate: true);
     }
   }
 
@@ -133,11 +135,22 @@ class _ScreenProtectionScopeState extends State<ScreenProtectionScope>
     }
     if (onstage) {
       unawaited(_refreshRecordingState());
-    } else if (_isLifecycleInactive) {
-      setState(() {
-        _isLifecycleInactive = false;
-      });
     }
+  }
+
+  @override
+  void notifyPrimaryOnstageChanged(
+    bool isPrimary, {
+    required bool fromDispose,
+  }) {
+    if (_isPrimaryOnstage == isPrimary) {
+      return;
+    }
+    _isPrimaryOnstage = isPrimary;
+    if (fromDispose || !mounted) {
+      return;
+    }
+    setState(() {});
   }
 
   Future<void> _refreshRecordingState() async {
@@ -192,24 +205,8 @@ class _ScreenProtectionScopeState extends State<ScreenProtectionScope>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!_isOnstage ||
-        !widget.maskConfig.enabled ||
-        widget.maskConfig.style == ScreenProtectionMaskStyle.none) {
-      if (_isLifecycleInactive && mounted) {
-        setState(() {
-          _isLifecycleInactive = false;
-        });
-      }
-      return;
-    }
-    final shouldMask =
-        state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.paused;
-    if (shouldMask != _isLifecycleInactive && mounted) {
-      setState(() {
-        _isLifecycleInactive = shouldMask;
-      });
+    if (state == AppLifecycleState.resumed && _isOnstage && mounted) {
+      unawaited(_refreshRecordingState());
     }
   }
 
@@ -226,7 +223,8 @@ class _ScreenProtectionScopeState extends State<ScreenProtectionScope>
   Widget build(BuildContext context) {
     Widget content = widget.child;
 
-    if (widget.watermarkText != null &&
+    if (_isPrimaryOnstage &&
+        widget.watermarkText != null &&
         widget.watermarkText!.trim().isNotEmpty) {
       content = ScreenProtectionWatermark(
         text: widget.watermarkText!,
@@ -236,13 +234,9 @@ class _ScreenProtectionScopeState extends State<ScreenProtectionScope>
     }
 
     final showRecordingShield =
-        widget.hideContentWhileRecording && _isRecording;
-    final showLifecycleShield =
-        _isLifecycleInactive &&
-        widget.maskConfig.enabled &&
-        widget.maskConfig.style != ScreenProtectionMaskStyle.none;
+        _isPrimaryOnstage && widget.hideContentWhileRecording && _isRecording;
 
-    if (!showRecordingShield && !showLifecycleShield) {
+    if (!showRecordingShield) {
       return content;
     }
 
@@ -251,11 +245,11 @@ class _ScreenProtectionScopeState extends State<ScreenProtectionScope>
       children: <Widget>[
         content,
         Positioned.fill(
-          child: showRecordingShield && widget.recordingOverlayBuilder != null
+          child: widget.recordingOverlayBuilder != null
               ? widget.recordingOverlayBuilder!(context)
               : _DefaultPrivacyOverlay(
                   config: widget.maskConfig,
-                  isRecordingShield: showRecordingShield,
+                  isRecordingShield: true,
                 ),
         ),
       ],
@@ -276,11 +270,10 @@ class _DefaultPrivacyOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     final title = isRecordingShield
         ? 'Screen Recording Detected'
-        : (config.title ?? 'Privacy Protected');
+        : (config.title ?? '');
     final subtitle = isRecordingShield
         ? 'Sensitive content is hidden while screen capture or mirroring is active.'
-        : (config.subtitle ??
-              'Screen content is hidden to protect sensitive information.');
+        : (config.subtitle ?? '');
 
     Widget overlayBody = Container(
       color: config.style == ScreenProtectionMaskStyle.blur

@@ -40,14 +40,18 @@ void PrivacyOverlayWindow::UpdateConfig(const MaskOverlayConfig &config) {
   }
 }
 
-void PrivacyOverlayWindow::Show(HWND parent_hwnd) {
+bool PrivacyOverlayWindow::Show(HWND parent_hwnd) {
   if (parent_hwnd == nullptr || !IsWindow(parent_hwnd)) {
-    return;
+    return false;
   }
   EnsureCreated(parent_hwnd);
+  if (overlay_hwnd_ == nullptr || !IsWindow(overlay_hwnd_)) {
+    return false;
+  }
   UpdateLayout(parent_hwnd);
   ShowWindow(overlay_hwnd_, SW_SHOW);
   UpdateWindow(overlay_hwnd_);
+  return true;
 }
 
 void PrivacyOverlayWindow::Hide() {
@@ -141,7 +145,9 @@ LRESULT CALLBACK PrivacyOverlayWindow::OverlayWndProc(HWND hwnd, UINT message,
     LONG text_right = (std::max)(client_rect.right - horizontal_padding,
                                  text_left);
 
-    if (!self->config_.title.empty()) {
+    const bool has_title_or_lock =
+        !self->config_.title.empty() || self->config_.show_lock_icon;
+    if (has_title_or_lock) {
       HFONT title_font = CreateFontW(
           28, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
@@ -153,9 +159,15 @@ LRESULT CALLBACK PrivacyOverlayWindow::OverlayWndProc(HWND hwnd, UINT message,
       title_rect.right = text_right;
       title_rect.top = center_y - 36;
       title_rect.bottom = center_y + 4;
-      std::wstring wide_title = Utf8ToWide(
-          self->config_.show_lock_icon ? ("[LOCKED] " + self->config_.title)
-                                       : self->config_.title);
+      std::string header_text;
+      if (self->config_.show_lock_icon && !self->config_.title.empty()) {
+        header_text = "[LOCKED] " + self->config_.title;
+      } else if (self->config_.show_lock_icon) {
+        header_text = "[LOCKED]";
+      } else {
+        header_text = self->config_.title;
+      }
+      std::wstring wide_title = Utf8ToWide(header_text);
       DrawTextW(hdc, wide_title.c_str(), -1, &title_rect,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 

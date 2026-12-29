@@ -28,15 +28,23 @@ abstract interface class ScreenProtectionScopeHandle {
   /// Last computed onstage visibility flag for this scope.
   bool get isOnstage;
 
+  /// Whether this scope is currently the primary (latest-triggered) onstage
+  /// scope responsible for rendering in-app recording shields.
+  bool get isPrimaryOnstage;
+
   /// Called by [ScreenProtectionCoordinator] whenever onstage status changes.
   void notifyOnstageChanged(bool onstage, {required bool fromDispose});
+
+  /// Called by [ScreenProtectionCoordinator] whenever primary onstage ownership
+  /// changes among multiple concurrently onstage scopes.
+  void notifyPrimaryOnstageChanged(bool isPrimary, {required bool fromDispose});
 }
 
 /// Coordinates imperative [XueHuaScreenProtection] calls with all mounted
-/// [ScreenProtectionScope] widgets, ensuring protection is accurately enabled
-/// only while at least one scope is visible onstage (or imperatively armed)
-/// and reliably restored on route push, pop, replacement, branch switch,
-/// sliding-pane offscreen shift, or widget disposal.
+/// [ScreenProtectionScope] widgets using monotonic last-triggered-wins ordering,
+/// ensuring only one active configuration governs native protection at any time
+/// and reliably restoring baseline state on route push, pop, replacement,
+/// branch switch, sliding-pane offscreen shift, or widget disposal.
 final class ScreenProtectionCoordinator {
   ScreenProtectionCoordinator._();
 
@@ -46,16 +54,22 @@ final class ScreenProtectionCoordinator {
 
   final List<ScreenProtectionScopeHandle> _scopes =
       <ScreenProtectionScopeHandle>[];
+  final Map<ScreenProtectionScopeHandle, int> _scopeTriggerSeq =
+      <ScreenProtectionScopeHandle, int>{};
 
   ScreenProtectionBackend? _lastBackend;
   int? _lastBackendEpoch;
   WidgetsBinding? _attachedBinding;
   bool _postFrameCheckScheduled = false;
 
+  int _nextTriggerSeq = 0;
+
   // Baseline state configured directly through imperative XueHuaScreenProtection APIs.
   bool _imperativeSecureScreen = false;
+  int _imperativeSecureSeq = 0;
   ScreenProtectionMaskConfig _imperativeMaskConfig =
       const ScreenProtectionMaskConfig.disabled();
+  int _imperativeMaskSeq = 0;
   bool _hasExplicitImperativeMask = false;
 
   // Last state confirmed applied to the current ScreenProtectionBackend.
@@ -86,8 +100,12 @@ final class ScreenProtectionCoordinator {
     }
     _lastBackendEpoch = epoch;
     _lastBackend = current;
+    _nextTriggerSeq = 0;
+    _scopeTriggerSeq.clear();
     _imperativeSecureScreen = false;
+    _imperativeSecureSeq = 0;
     _imperativeMaskConfig = const ScreenProtectionMaskConfig.disabled();
+    _imperativeMaskSeq = 0;
     _hasExplicitImperativeMask = false;
     _appliedSecureScreen = null;
     _appliedMaskConfig = null;
@@ -134,16 +152,23 @@ final class ScreenProtectionCoordinator {
     if (!_scopes.contains(scope)) {
       _scopes.add(scope);
     }
+    _scopeTriggerSeq[scope] = ++_nextTriggerSeq;
     _ensureFrameCallbacksAttached();
     _schedulePostFrameEvaluation();
   }
 
   /// Notifies the coordinator that a registered scope's widget configuration or
   /// tree activation state changed.
-  void notifyScopeChanged(ScreenProtectionScopeHandle scope) {
+  void notifyScopeChanged(
+    ScreenProtectionScopeHandle scope, {
+    bool isTriggerUpdate = false,
+  }) {
     _syncBackendInstance();
     if (!_scopes.contains(scope)) {
       return;
+    }
+    if (isTriggerUpdate) {
+      _scopeTriggerSeq[scope] = ++_nextTriggerSeq;
     }
     _schedulePostFrameEvaluation();
   }
@@ -154,6 +179,10 @@ final class ScreenProtectionCoordinator {
   void unregisterScope(ScreenProtectionScopeHandle scope) {
     _syncBackendInstance();
     _scopes.remove(scope);
+    _scopeTriggerSeq.remove(scope);
+    if (scope.isPrimaryOnstage) {
+      scope.notifyPrimaryOnstageChanged(false, fromDispose: true);
+    }
     if (scope.isOnstage) {
       scope.notifyOnstageChanged(false, fromDispose: true);
     }
@@ -161,10 +190,11 @@ final class ScreenProtectionCoordinator {
   }
 
   /// Records an imperative `setSecureScreen` / `enableSecureScreen` /
-  /// `disableSecureScreen` request and reconciles with any onstage scopes.
+  /// `disableSecureScreen` request as the latest trigger and reconciles.
   Future<bool> setImperativeSecureScreen(bool enabled) async {
     _syncBackendInstance();
     _imperativeSecureScreen = enabled;
+    _imperativeSecureSeq = ++_nextTriggerSeq;
     final onstageScopes = _collectOnstageScopes(notifyChanges: true);
     if (onstageScopes.isEmpty) {
       _desiredSecureScreen = enabled;
@@ -172,18 +202,21 @@ final class ScreenProtectionCoordinator {
       await _reconcile();
       return _lastSecureCallResult;
     }
+    _scopeSessionActive = true;
     _updateDesiredFromOnstageScopes(onstageScopes);
+    _forceImperativeSecureSync = true;
     await _reconcile();
-    return true;
+    return _lastSecureCallResult;
   }
 
-  /// Records an imperative `configureAppSwitcherProtection` request and
-  /// reconciles with any onstage scopes.
+  /// Records an imperative `configureAppSwitcherProtection` request as the
+  /// latest trigger and reconciles.
   Future<bool> setImperativeMaskConfig(
     ScreenProtectionMaskConfig config,
   ) async {
     _syncBackendInstance();
     _imperativeMaskConfig = config;
+    _imperativeMaskSeq = ++_nextTriggerSeq;
     _hasExplicitImperativeMask = true;
     final onstageScopes = _collectOnstageScopes(notifyChanges: true);
     if (onstageScopes.isEmpty) {
@@ -192,9 +225,11 @@ final class ScreenProtectionCoordinator {
       await _reconcile();
       return _lastMaskCallResult;
     }
+    _scopeSessionActive = true;
     _updateDesiredFromOnstageScopes(onstageScopes);
+    _forceImperativeMaskSync = true;
     await _reconcile();
-    return true;
+    return _lastMaskCallResult;
   }
 
   /// Evaluates onstage visibility for all mounted [ScreenProtectionScope]s and
@@ -238,34 +273,67 @@ final class ScreenProtectionCoordinator {
       if (!_scopes.contains(scope)) {
         continue;
       }
+      final wasOnstage = scope.isOnstage;
       final visible = _isScopeHandleOnstage(scope);
-      if (notifyChanges && visible != scope.isOnstage) {
+      if (!wasOnstage && visible) {
+        _scopeTriggerSeq[scope] = ++_nextTriggerSeq;
+      }
+      if (notifyChanges && visible != wasOnstage) {
         scope.notifyOnstageChanged(visible, fromDispose: false);
       }
       if (visible) {
         onstage.add(scope);
       }
     }
+
+    ScreenProtectionScopeHandle? primaryScope;
+    var highestSeq = -1;
+    for (final scope in onstage) {
+      final seq = _scopeTriggerSeq[scope] ?? 0;
+      if (seq >= highestSeq) {
+        highestSeq = seq;
+        primaryScope = scope;
+      }
+    }
+
+    if (notifyChanges) {
+      for (final scope in snapshot) {
+        if (!_scopes.contains(scope)) {
+          continue;
+        }
+        final shouldBePrimary = identical(scope, primaryScope);
+        if (shouldBePrimary != scope.isPrimaryOnstage) {
+          scope.notifyPrimaryOnstageChanged(
+            shouldBePrimary,
+            fromDispose: false,
+          );
+        }
+      }
+    }
+
     return onstage;
   }
 
   void _updateDesiredFromOnstageScopes(
     List<ScreenProtectionScopeHandle> onstageScopes,
   ) {
-    _desiredSecureScreen = onstageScopes.any(
-      (ScreenProtectionScopeHandle s) => s.enableSecureScreen,
-    );
-
-    ScreenProtectionMaskConfig? activeMask;
-    for (var i = onstageScopes.length - 1; i >= 0; i--) {
-      final candidate = onstageScopes[i].maskConfig;
-      if (candidate.enabled &&
-          candidate.style != ScreenProtectionMaskStyle.none) {
-        activeMask = candidate;
-        break;
+    ScreenProtectionScopeHandle latestScope = onstageScopes.last;
+    var latestScopeSeq = _scopeTriggerSeq[latestScope] ?? 0;
+    for (final scope in onstageScopes) {
+      final seq = _scopeTriggerSeq[scope] ?? 0;
+      if (seq >= latestScopeSeq) {
+        latestScope = scope;
+        latestScopeSeq = seq;
       }
     }
-    _desiredMaskConfig = activeMask ?? onstageScopes.last.maskConfig;
+
+    _desiredSecureScreen = _imperativeSecureSeq > latestScopeSeq
+        ? _imperativeSecureScreen
+        : latestScope.enableSecureScreen;
+
+    _desiredMaskConfig = _imperativeMaskSeq > latestScopeSeq
+        ? _imperativeMaskConfig
+        : latestScope.maskConfig;
   }
 
   Future<void> _reconcile() {

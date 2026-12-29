@@ -1,5 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.kurban.xue_hua_screen_protection">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Android 14+ (API 34) official screenshot detection permission -->
     <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" />

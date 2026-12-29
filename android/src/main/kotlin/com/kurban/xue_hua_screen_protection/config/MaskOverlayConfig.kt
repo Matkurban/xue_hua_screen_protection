@@ -25,7 +25,7 @@ internal data class MaskOverlayConfig(
             blurSigma = message.blurSigma.toFloat().coerceIn(0.0f, 50.0f),
             backgroundColor = message.backgroundColor.toInt(),
             textColor = message.textColor.toInt(),
-            title = message.title.ifEmpty { "Privacy Protected" },
+            title = message.title,
             subtitle = message.subtitle,
             showLockIcon = message.showLockIcon,
             protectOnWindowBlur = message.protectOnWindowBlur

@@ -1,5 +1,6 @@
 package com.kurban.xue_hua_screen_protection
 
+import com.kurban.xue_hua_screen_protection.config.MaskOverlayConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -77,10 +78,31 @@ internal class XueHuaScreenProtectionPluginTest {
     }
 
     @Test
-    fun showAndHidePrivacyMask_returnTrue() {
+    fun showAndHidePrivacyMask_returnTrueWithoutFalseVisibilityWhenDetached() {
         val plugin = XueHuaScreenProtectionPlugin()
 
         assertTrue(plugin.showPrivacyMask())
+        assertFalse(plugin.getProtectionStatus().isMaskCurrentlyVisible)
         assertTrue(plugin.hidePrivacyMask())
+        assertFalse(plugin.getProtectionStatus().isMaskCurrentlyVisible)
+    }
+
+    @Test
+    fun maskOverlayConfig_preservesEmptyTitleAndSubtitle() {
+        val msg = ScreenProtectionMaskConfigMessage(
+            enabled = true,
+            style = ScreenProtectionMaskStyleMessage.BLUR,
+            blurSigma = 16.0,
+            backgroundColor = 0xEB0F172A,
+            textColor = 0xFFFFFFFF,
+            title = "",
+            subtitle = "",
+            showLockIcon = false,
+            protectOnWindowBlur = true
+        )
+        val updated = MaskOverlayConfig().updatedFrom(msg)
+        assertTrue(updated.isActive)
+        assertEquals("", updated.title)
+        assertEquals("", updated.subtitle)
     }
 }
